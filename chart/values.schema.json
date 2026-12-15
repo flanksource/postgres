@@ -336,7 +336,9 @@
           "title": "log_disconnections"
         },
         "log_file_mode": {
-          "default": 644,
+          "default": 420,
+          "maximum": 511,
+          "minimum": 0,
           "title": "log_file_mode",
           "type": "integer"
         },
