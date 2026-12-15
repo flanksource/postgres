@@ -1,17 +1,16 @@
 package schemas
 
 import (
-	_ "embed"
 	"encoding/json"
 	"os"
 	"path/filepath"
-)
 
-var pgconfigSchemaJSON []byte
+	"github.com/flanksource/postgres/schema"
+)
 
 // GetPgconfigSchemaJSON returns the raw JSON bytes for the main pgconfig schema
 func GetPgconfigSchemaJSON() []byte {
-	return pgconfigSchemaJSON
+	return schema.PGConfig
 }
 
 // GetPgBouncerSchemaJSON returns the raw JSON bytes for the PgBouncer schema

@@ -113,6 +113,14 @@ func CalculateOptimalConfig(config *TuningConfig) (*TunedParameters, error) {
 		MaxConnections: config.MaxConnections,
 	}
 
+	if params.MaxConnections == 0 {
+		params.MaxConnections = GetRecommendedMaxConnections(config.DBType)
+		if config.DBType == sysinfo.DBTypeWeb {
+			const memoryPerConnection = 16 * MB
+			params.MaxConnections = min(params.MaxConnections, max(10, int(config.Mem()/memoryPerConnection)))
+		}
+	}
+
 	// Add warnings for extreme memory situations
 	params.addMemoryWarnings(config.Mem())
 
@@ -145,7 +153,7 @@ func CalculateOptimalConfig(config *TuningConfig) (*TunedParameters, error) {
 		calculateParallelSettings(config.CPUs, config.DBType, config.PostgreSQLVersion)
 
 	// Calculate work_mem (depends on parallel settings)
-	params.WorkMem = calculateWorkMem(config.Mem(), params.SharedBuffers, config.MaxConnections,
+	params.WorkMem = calculateWorkMem(config.Mem(), params.SharedBuffers, params.MaxConnections,
 		params.MaxWorkerProcesses, config.DBType)
 
 	// Set WAL level
