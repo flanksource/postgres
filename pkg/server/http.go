@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -561,10 +562,9 @@ func (s *HealthServer) getExtensionsStatus() []ExtensionStatus {
 	registry := extensions.GetDefaultRegistry()
 
 	// Parse configured extensions from environment
-	configuredExtensions, err := registry.ParseFromEnvironment()
+	configuredExtensions, err := registry.ParseFromEnvironment(int(s.SystemInfo.PostgreSQLVersion))
 	if err != nil {
-		// Return empty list if parsing fails
-		return []ExtensionStatus{}
+		return []ExtensionStatus{{Error: err.Error()}}
 	}
 
 	var results []ExtensionStatus
@@ -577,8 +577,8 @@ func (s *HealthServer) getExtensionsStatus() []ExtensionStatus {
 			Installed: ext.Installed,
 		}
 
-		if ext.Installed {
-			status.Version = s.getExtensionVersion(ext.SQLName)
+		if ext.Available {
+			status.Installed, status.Version, status.Error = s.extensionVersion(ext.SQLName)
 		}
 
 		// Add any validation errors
@@ -592,28 +592,25 @@ func (s *HealthServer) getExtensionsStatus() []ExtensionStatus {
 	return results
 }
 
-// checkExtensionAvailable checks if extension files are available
-func (s *HealthServer) checkExtensionAvailable(sqlName string) bool {
-	// Check for extension control file
-	pgVersion := s.SystemInfo.PostgreSQLVersion
-	majorVersion := int(pgVersion)
-	controlFile := fmt.Sprintf("/usr/share/postgresql/%d/extension/%s.control", majorVersion, sqlName)
-	_, err := os.Stat(controlFile)
-	return err == nil
-}
-
-// checkExtensionInstalled checks if extension is installed in database
-func (s *HealthServer) checkExtensionInstalled(sqlName string) bool {
-	// This is a simplified check - in a real implementation you'd connect to PostgreSQL
-	// For now, return true if extension is available (assuming it was installed)
-	return s.checkExtensionAvailable(sqlName)
-}
-
-// getExtensionVersion gets the installed version of an extension
-func (s *HealthServer) getExtensionVersion(sqlName string) string {
-	// This would query the database for actual version
-	// For now, return a placeholder
-	return "unknown"
+func (s *HealthServer) extensionVersion(name string) (bool, string, string) {
+	p := NewPostgres(s.PostgresConfig, os.Getenv("PGDATA"))
+	p.Host = "127.0.0.1"
+	p.Username = os.Getenv("POSTGRES_USER")
+	p.Database = os.Getenv("POSTGRES_DB")
+	db, err := p.GetConnection()
+	if err != nil {
+		return false, "", err.Error()
+	}
+	defer db.Close()
+	var version string
+	err = db.QueryRow("SELECT extversion FROM pg_extension WHERE extname = $1", name).Scan(&version)
+	if err == sql.ErrNoRows {
+		return false, "", ""
+	}
+	if err != nil {
+		return false, "", err.Error()
+	}
+	return true, version, ""
 }
 
 // getSupervisordStatus returns supervisord process status

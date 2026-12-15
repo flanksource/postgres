@@ -8,7 +8,7 @@ type PgBouncerConf struct {
 	ListenPort        int                       `json:"listen_port,omitempty" yaml:"listen_port,omitempty" jsonschema:"description=Specifies the port to listen on,default=6432,minimum=1,maximum=65535"`
 	AuthType          string                    `json:"auth_type,omitempty" yaml:"auth_type,omitempty" jsonschema:"description=Authentication type for PgBouncer,enum=any,enum=trust,enum=plain,enum=md5,enum=scram-sha-256,enum=cert,enum=hba,enum=pam,default=md5"`
 	AuthFile          string                    `json:"auth_file,omitempty" yaml:"auth_file,omitempty" jsonschema:"description=Path to authentication file,default=userlist.txt"`
-	AuthQuery         string                    `json:"auth_query,omitempty" yaml:"auth_query,omitempty" jsonschema:"description=Query to authenticate users,default=SELECT usename\, passwd FROM pg_shadow WHERE usename=$1"`
+	AuthQuery         string                    `json:"auth_query,omitempty" yaml:"auth_query,omitempty" jsonschema:"description=Query to authenticate users,default=SELECT usename\\, passwd FROM pg_shadow WHERE usename=$1"`
 	PoolMode          string                    `json:"pool_mode,omitempty" yaml:"pool_mode,omitempty" jsonschema:"description=Pooling mode to use,enum=session,enum=transaction,enum=statement,default=transaction"`
 	MaxClientConn     int                       `json:"max_client_conn,omitempty" yaml:"max_client_conn,omitempty" jsonschema:"description=Maximum number of client connections allowed,default=100,minimum=1"`
 	DefaultPoolSize   int                       `json:"default_pool_size,omitempty" yaml:"default_pool_size,omitempty" jsonschema:"description=Default pool size for databases,default=25,minimum=1"`

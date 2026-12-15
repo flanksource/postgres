@@ -2,7 +2,7 @@
 
 A Helm chart for PostgreSQL with automatic upgrade capabilities
 
-![Version: 0.1.0](https://img.shields.io/badge/Version-0.1.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 17](https://img.shields.io/badge/AppVersion-17-informational?style=flat-square)
+![Version: 0.1.0](https://img.shields.io/badge/Version-0.1.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 19](https://img.shields.io/badge/AppVersion-19-informational?style=flat-square)
 
 ## Chart Information
 
@@ -83,7 +83,7 @@ export POSTGRES_PASSWORD=$(kubectl get secret postgres-password -o jsonpath="{.d
 export POSTGRES_HOST=$(kubectl get service postgres -o jsonpath="{.status.loadBalancer.ingress[0].ip}")
 
 # Connect using psql
-kubectl run postgres-client --rm --tty -i --restart='Never' --image postgres:17 \
+kubectl run postgres-client --rm --tty -i --restart='Never' --image postgres:19 \
   --env="PGPASSWORD=$POSTGRES_PASSWORD" \
   --command -- psql -h postgres -U postgres -d postgres
 ```
@@ -149,7 +149,7 @@ When upgrading the chart, the PostgreSQL version can be automatically upgraded i
 To upgrade the chart:
 
 ```bash
-helm upgrade postgres flanksource/postgres --set version="17"
+helm upgrade postgres flanksource/postgres --set version="19"
 ```
 
 ## Values
@@ -186,7 +186,7 @@ helm upgrade postgres flanksource/postgres --set version="17"
 | image.pullPolicy | string | `"IfNotPresent"` |  |
 | image.registry | string | `"ghcr.io"` |  |
 | image.repository | string | `"flanksource/postgres"` |  |
-| image.tag | string | `"17"` |  |
+| image.tag | string | `"19"` |  |
 | imagePullSecrets | list | `[]` |  |
 | livenessProbe.enabled | bool | `true` |  |
 | livenessProbe.failureThreshold | int | `3` |  |
@@ -242,4 +242,4 @@ helm upgrade postgres flanksource/postgres --set version="17"
 | startupProbe.successThreshold | int | `1` |  |
 | startupProbe.timeoutSeconds | int | `5` |  |
 | tolerations | list | `[]` |  |
-| version | string | `"17"` | Postgres version to run, flanksource/postgres images include multiple versions allowing you to select at runtime |
+| version | string | `"19"` | Postgres version to run, flanksource/postgres images include multiple versions allowing you to select at runtime |

@@ -107,7 +107,6 @@ func (g *PostgreSQLConfigGenerator) generateHeader() string {
 # CPUs: %d
 # PostgreSQL Version: %.1f
 # Max Connections: %d
-# Workload Type: %s
 # Disk Type: %s
 #
 
@@ -118,7 +117,6 @@ func (g *PostgreSQLConfigGenerator) generateHeader() string {
 		g.SystemInfo.EffectiveCPUCount(),
 		g.SystemInfo.PostgreSQLVersion,
 		g.TunedParams.MaxConnections,
-
 		g.SystemInfo.DiskType,
 	)
 }

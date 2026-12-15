@@ -39,7 +39,9 @@ func NewRegistry() *Registry {
 func GetDefaultRegistry() *Registry {
 	registry := NewRegistry()
 
-	// Register built-in extensions with the same mapping as docker-entrypoint.sh
+	registry.Register(&Extension{Name: "kyber", SQLName: "kyber", Description: "Reactive SQL queries", MinVersion: 14})
+	registry.Register(&Extension{Name: "pg_stat_statements", SQLName: "pg_stat_statements", Description: "Statement statistics"})
+	registry.Register(&Extension{Name: "pg_partman", SQLName: "pg_partman", Description: "Partition maintenance"})
 	registry.Register(&Extension{
 		Name:        "pgvector",
 		SQLName:     "vector",
@@ -203,7 +205,7 @@ func (r *Registry) List() []*Extension {
 
 // ParseFromEnvironment parses the POSTGRES_EXTENSIONS environment variable
 // and returns a list of extensions with their status updated
-func (r *Registry) ParseFromEnvironment() ([]*Extension, error) {
+func (r *Registry) ParseFromEnvironment(major int) ([]*Extension, error) {
 	extensionsEnv := os.Getenv("POSTGRES_EXTENSIONS")
 	if extensionsEnv == "" {
 		return []*Extension{}, nil
@@ -236,8 +238,11 @@ func (r *Registry) ParseFromEnvironment() ([]*Extension, error) {
 		}
 
 		// Update availability and installation status
-		ext.Available = r.checkExtensionAvailable(ext.SQLName)
-		ext.Installed = r.checkExtensionInstalled(ext.SQLName)
+		var err error
+		ext.Available, err = r.Available(name, major)
+		if err != nil {
+			return nil, err
+		}
 
 		result = append(result, ext)
 	}
@@ -245,27 +250,20 @@ func (r *Registry) ParseFromEnvironment() ([]*Extension, error) {
 	return result, nil
 }
 
-// checkExtensionAvailable checks if extension files are available on the system
-func (r *Registry) checkExtensionAvailable(sqlName string) bool {
-	// Check for extension control file in standard PostgreSQL locations
-	pgVersions := []int{17, 16, 15, 14} // Check multiple versions
-
-	for _, version := range pgVersions {
-		controlFile := fmt.Sprintf("/usr/share/postgresql/%d/extension/%s.control", version, sqlName)
-		if _, err := os.Stat(controlFile); err == nil {
-			return true
-		}
+func (r *Registry) SQLName(name string) string {
+	if ext, ok := r.Get(name); ok {
+		return ext.SQLName
 	}
-
-	return false
+	return name
 }
 
-// checkExtensionInstalled checks if extension is installed in the database
-func (r *Registry) checkExtensionInstalled(sqlName string) bool {
-	// This is a simplified implementation
-	// In a real scenario, this would connect to PostgreSQL and query pg_extension
-	// For now, we assume if it's available, it might be installed
-	return r.checkExtensionAvailable(sqlName)
+func (r *Registry) Available(name string, major int) (bool, error) {
+	path := fmt.Sprintf("/usr/share/postgresql/%d/extension/%s.control", major, r.SQLName(name))
+	_, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // GetRequiredExtensions returns only the extensions marked as required

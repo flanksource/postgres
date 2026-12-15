@@ -14,134 +14,40 @@ vars:
   KIND_KUBECONFIG: /tmp/postgres-ct-kubeconfig
 
 tasks:
-  # Docker image testing tasks
   test-image:
-    desc: Build Docker image and run integration tests
-    deps: [build]
-    dir: "{{.TEST_DIR}}"
-    cmds:
-      - |
-        echo "🧪 Running Docker image integration tests..."
-        go test {{.GO_TEST_FLAGS}} -run TestPostgresIntegration
-
-  # Integration testing tasks
-  test-integration:
-    desc: Run comprehensive integration tests
-    dir: "{{.TEST_DIR}}"
+    desc: Verify fresh databases, extensions and upgrades on PostgreSQL 16-19
+    aliases: [all, all-upgrades, all-features, test-integration, test-extensions, test-enhanced]
     deps: [build]
     cmds:
-      - |
-        echo "🧪 Running comprehensive integration tests..."
-        go test {{.GO_TEST_FLAGS}} -run TestPostgresIntegration
-
-  test-extensions:
-    desc: Test all PostgreSQL extensions functionality
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
-    cmds:
-      - |
-        echo "🧩 Testing PostgreSQL extensions..."
-        go test {{.GO_TEST_FLAGS}} -run "TestPostgresIntegration.*extension"
-
-  test-services:
-    desc: Test all integrated services (PgBouncer, PostgREST, WAL-G)
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
-    cmds:
-      - |
-        echo "⚙️ Testing integrated services..."
-        go test {{.GO_TEST_FLAGS}} -run "TestPostgresIntegration.*(PgBouncer|PostgREST|WAL)"
-
-  test-enhanced:
-    desc: Run enhanced integration tests (Kubernetes-based)
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
-    cmds:
-      - |
-        echo "🚀 Running enhanced integration tests..."
-        go test {{.GO_TEST_FLAGS}} -run TestEnhanced
-
-  # Main test tasks using Go tests
-  all:
-    desc: Run all PostgreSQL tests (upgrades, integration, extensions)
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
-    cmds:
-      - |
-        echo "🧪 Running all PostgreSQL tests..."
-        go test {{.GO_TEST_FLAGS}} -run TestPostgresUpgrade
-        go test {{.GO_TEST_FLAGS}} -run TestPostgresIntegration
-        go test {{.GO_TEST_FLAGS}} -run TestEnhanced
-
-  all-upgrades:
-    desc: Run all PostgreSQL upgrade tests only
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
-    cmds:
-      - |
-        echo "🧪 Running all PostgreSQL upgrade tests..."
-        go test {{.GO_TEST_FLAGS}} -run TestPostgresUpgrade
-
-  all-features:
-    desc: Run all feature tests (extensions, services, integrations)
-    deps: [test-integration, test-extensions, test-services, test-enhanced]
-    cmds:
-      - echo "✅ All feature tests completed"
-
-  upgrade-14-to-17:
-    desc: Test upgrade from PostgreSQL 14 to 17
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
-    cmds:
-      - |
-        echo "🧪 Testing upgrade from PostgreSQL 14 to 17..."
-        go test {{.GO_TEST_FLAGS}} -run "TestPostgresUpgrade/Upgrade_14_to_17"
-
-  upgrade-15-to-17:
-    desc: Test upgrade from PostgreSQL 15 to 17
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
-    cmds:
-      - |
-        echo "🧪 Testing upgrade from PostgreSQL 15 to 17..."
-        go test {{.GO_TEST_FLAGS}} -run "TestPostgresUpgrade/Upgrade_15_to_17"
+      - bash test/image.sh
 
   upgrade-16-to-17:
-    desc: Test upgrade from PostgreSQL 16 to 17
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
     cmds:
-      - |
-        echo "🧪 Testing upgrade from PostgreSQL 16 to 17..."
-        go test {{.GO_TEST_FLAGS}} -run "TestPostgresUpgrade/Upgrade_16_to_17"
+      - bash test/image.sh 16 17
 
-  upgrade-14-to-16:
-    desc: Test upgrade from PostgreSQL 14 to 16
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
+  upgrade-16-to-18:
     cmds:
-      - |
-        echo "🧪 Testing upgrade from PostgreSQL 14 to 16..."
-        go test {{.GO_TEST_FLAGS}} -run "TestPostgresUpgrade/Upgrade_14_to_16"
+      - bash test/image.sh 16 18
 
-  upgrade-15-to-16:
-    desc: Test upgrade from PostgreSQL 15 to 16
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
+  upgrade-16-to-19:
     cmds:
-      - |
-        echo "🧪 Testing upgrade from PostgreSQL 15 to 16..."
-        go test {{.GO_TEST_FLAGS}} -run "TestPostgresUpgrade/Upgrade_15_to_16"
+      - bash test/image.sh 16 19
 
-  # Quick test for development
+  upgrade-17-to-18:
+    cmds:
+      - bash test/image.sh 17 18
+
+  upgrade-17-to-19:
+    cmds:
+      - bash test/image.sh 17 19
+
+  upgrade-18-to-19:
+    cmds:
+      - bash test/image.sh 18 19
+
   quick:
-    desc: Quick development test (14 to 17 upgrade only)
-    dir: "{{.TEST_DIR}}"
-    deps: [build]
     cmds:
-      - |
-        echo "⚡ Running quick test..."
-        go test {{.GO_TEST_FLAGS}} -run TestPostgresUpgradeQuick
+      - task: upgrade-16-to-19
 
   # Build task
   build:

@@ -1,6 +1,9 @@
-.PHONY: build test clean status help
+.PHONY: build lint test clean status help
 build:
 	task build
+
+lint:
+	task cli:lint
 
 test:
 	task test

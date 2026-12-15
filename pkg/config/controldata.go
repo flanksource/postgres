@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -33,7 +34,7 @@ type ControlData struct {
 }
 
 func ParseControlData(output string) (*ControlData, error) {
-	cd := &ControlData{}
+	cd := &ControlData{DataPageChecksumVersion: -1}
 	lines := strings.Split(output, "\n")
 
 	for _, line := range lines {
@@ -130,5 +131,8 @@ func ParseControlData(output string) (*ControlData, error) {
 		}
 	}
 
+	if cd.DataPageChecksumVersion != 0 && cd.DataPageChecksumVersion != 1 {
+		return nil, fmt.Errorf("missing or invalid data page checksum version: %d", cd.DataPageChecksumVersion)
+	}
 	return cd, nil
 }

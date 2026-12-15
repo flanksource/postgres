@@ -42,21 +42,23 @@ jobs:
           chmod +x /usr/local/bin/svu
 
       - name: Determine next version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         id: version
         run: |
           # If triggered by a tag, use that tag
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            VERSION="${{ github.ref_name }}"
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-            echo "is_new_version=false" >> $GITHUB_OUTPUT
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            VERSION="$GITHUB_REF_NAME"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "is_new_version=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           # If workflow_dispatch with tag input, use that
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] && [[ -n "${{ github.event.inputs.tag }}" ]]; then
-            VERSION="${{ github.event.inputs.tag }}"
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-            echo "is_new_version=false" >> $GITHUB_OUTPUT
+          if [[ $GITHUB_EVENT_NAME == "workflow_dispatch" ]] && [[ -n "$INPUT_TAG" ]]; then
+            VERSION="$INPUT_TAG"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "is_new_version=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -67,8 +69,8 @@ jobs:
           echo "Current version: $CURRENT_VERSION"
           echo "Next version: $NEXT_VERSION"
 
-          echo "version=$NEXT_VERSION" >> $GITHUB_OUTPUT
-          echo "is_new_version=true" >> $GITHUB_OUTPUT
+          echo "version=$NEXT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "is_new_version=true" >> "$GITHUB_OUTPUT"
 
       - name: Create and push version tag
         if: steps.version.outputs.is_new_version == 'true'
@@ -79,73 +81,26 @@ jobs:
           git tag -a "${{ steps.version.outputs.version }}" -m "Release ${{ steps.version.outputs.version }}"
           git push origin "${{ steps.version.outputs.version }}"
 
-  build-images-for-version-detection:
-    needs: determine-version
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        pg_version: [16, 17]
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build image for version detection
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          platforms: linux/amd64
-          build-args: |
-            PG_VERSION=${{ matrix.pg_version }}
-          push: false
-          tags: postgres:${{ matrix.pg_version }}
-          load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Save image as artifact
-        run: |
-          docker save postgres:${{ matrix.pg_version }} > postgres-${{ matrix.pg_version }}.tar
-
-      - name: Upload image artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: postgres-${{ matrix.pg_version }}
-          path: postgres-${{ matrix.pg_version }}.tar
-          retention-days: 1
-
   get-postgres-versions:
-    needs: build-images-for-version-detection
+    needs: determine-version
     runs-on: ubuntu-latest
     outputs:
       pg16_version: ${{ steps.versions.outputs.pg16_version }}
       pg17_version: ${{ steps.versions.outputs.pg17_version }}
+      pg18_version: ${{ steps.versions.outputs.pg18_version }}
+      pg19_version: ${{ steps.versions.outputs.pg19_version }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download PostgreSQL 16 image
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
         with:
-          name: postgres-16
-
-      - name: Download PostgreSQL 17 image
-        uses: actions/download-artifact@v4
-        with:
-          name: postgres-17
-
-      - name: Load Docker images
-        run: |
-          docker load < postgres-16.tar
-          docker load < postgres-17.tar
-
-      - name: Get PostgreSQL versions from built images
-        id: versions
-        run: |
-          chmod +x scripts/get-postgres-versions.sh
-          ./scripts/get-postgres-versions.sh
+          context: .
+          tags: postgres-version-check:local
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - id: versions
+        run: bash scripts/get-postgres-versions.sh postgres-version-check:local >> "$GITHUB_OUTPUT"
 
   build-postgres-cli:
     needs: determine-version
@@ -175,7 +130,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.1"
+          go-version-file: go.mod
 
       - name: Build postgres-cli (${{ matrix.goos }}-${{ matrix.goarch }})
         env:
@@ -187,7 +142,7 @@ jobs:
           VERSION_NO_V="${VERSION#v}"
 
           # Build for specific architecture
-          go build -ldflags "-s -w -X main.version=${VERSION_NO_V}" -o ${{ matrix.binary }} ./cmd
+          go build -ldflags "-s -w -X main.Version=${VERSION_NO_V}" -o ${{ matrix.binary }} ./cmd
 
       - name: Upload binary (${{ matrix.binary }})
         uses: actions/upload-artifact@v4
@@ -197,32 +152,22 @@ jobs:
           retention-days: 7
 
   build-per-arch:
-    needs: [determine-version, build-images-for-version-detection, get-postgres-versions]
+    needs: [determine-version, get-postgres-versions]
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
     strategy:
       matrix:
+        pg_version: [16, 17, 18, 19]
+        arch: [amd64, arm64]
         include:
-          # PostgreSQL 16 builds
-          - runner: ubuntu-latest
-            arch: amd64
+          - arch: amd64
+            runner: ubuntu-latest
             platform: linux/amd64
-            pg_version: 16
-          - runner: ubuntu-24.04-arm
-            arch: arm64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
             platform: linux/arm64
-            pg_version: 16
-          # PostgreSQL 17 builds
-          - runner: ubuntu-latest
-            arch: amd64
-            platform: linux/amd64
-            pg_version: 17
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-            platform: linux/arm64
-            pg_version: 17
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -240,29 +185,18 @@ jobs:
       - name: Set version variables
         id: versions
         run: |
-          if [ "${{ matrix.pg_version }}" = "16" ]; then
-            echo "minor_version=${{ needs.get-postgres-versions.outputs.pg16_version }}" >> $GITHUB_OUTPUT
-          else
-            echo "minor_version=${{ needs.get-postgres-versions.outputs.pg17_version }}" >> $GITHUB_OUTPUT
-          fi
-
-          # Extract git tag (remove 'v' prefix if present)
-          TAG="${{ github.ref_name }}"
-          if [[ "$TAG" == v* ]]; then
-            TAG="${TAG#v}"
-          fi
-          echo "release_tag=$TAG" >> $GITHUB_OUTPUT
-
+          echo "minor_version=${{ needs.get-postgres-versions.outputs[format('pg{0}_version', matrix.pg_version)] }}" >> "$GITHUB_OUTPUT"
           # Generate SHA short
-          echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+          echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Build and push PostgreSQL ${{ matrix.pg_version }} (${{ matrix.arch }})
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: ${{ matrix.platform }}
           build-args: |
-            TARGET_VERSION=${{ matrix.pg_version }}
+            PG_VERSION=${{ matrix.pg_version }}
+            EXPECTED_PG_VERSION=${{ steps.versions.outputs.minor_version }}
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ matrix.pg_version }}-${{ matrix.arch }}
@@ -279,7 +213,7 @@ jobs:
       packages: write
     strategy:
       matrix:
-        pg_version: [16, 17]
+        pg_version: [16, 17, 18, 19]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -297,21 +231,9 @@ jobs:
       - name: Set version variables
         id: versions
         run: |
-          if [ "${{ matrix.pg_version }}" = "16" ]; then
-            echo "minor_version=${{ needs.get-postgres-versions.outputs.pg16_version }}" >> $GITHUB_OUTPUT
-          else
-            echo "minor_version=${{ needs.get-postgres-versions.outputs.pg17_version }}" >> $GITHUB_OUTPUT
-          fi
-
-          # Extract git tag (remove 'v' prefix if present)
-          TAG="${{ github.ref_name }}"
-          if [[ "$TAG" == v* ]]; then
-            TAG="${TAG#v}"
-          fi
-          echo "release_tag=$TAG" >> $GITHUB_OUTPUT
-
+          echo "minor_version=${{ needs.get-postgres-versions.outputs[format('pg{0}_version', matrix.pg_version)] }}" >> "$GITHUB_OUTPUT"
           # Generate SHA short
-          echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+          echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Create and push multi-arch manifest for PostgreSQL ${{ matrix.pg_version }}
         run: |
@@ -332,6 +254,10 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.versions.outputs.minor_version }}-${{ steps.versions.outputs.sha_short }} \
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.versions.outputs.minor_version }}-${{ steps.versions.outputs.sha_short }}-amd64 \
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.versions.outputs.minor_version }}-${{ steps.versions.outputs.sha_short }}-arm64
+
+      - name: Tag PostgreSQL 19 as latest
+        if: matrix.pg_version == 19
+        run: docker buildx imagetools create -t "$REGISTRY/$IMAGE_NAME:latest" "$REGISTRY/$IMAGE_NAME:19"
 
   create-release:
     needs: [determine-version, build-postgres-cli, merge-manifests, get-postgres-versions]
@@ -356,11 +282,11 @@ jobs:
           VERSION="${{ needs.determine-version.outputs.version }}"
           # Remove 'v' prefix if present
           TAG="${VERSION#v}"
-          echo "release_tag=$TAG" >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-
-          # Generate SHA short
-          echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+          {
+            echo "release_tag=$TAG"
+            echo "version=$VERSION"
+            echo "sha_short=$(git rev-parse --short HEAD)"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Create release notes
         id: release-notes
@@ -370,49 +296,17 @@ jobs:
 
           ## Available Images
 
-          ### PostgreSQL 16 (Current: ${{ needs.get-postgres-versions.outputs.pg16_version }})
-          - \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:16\` - Latest PostgreSQL 16 major version
-          - \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.get-postgres-versions.outputs.pg16_version }}\` - Specific minor version
-          - \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.get-postgres-versions.outputs.pg16_version }}-${{ steps.versions.outputs.sha_short }}\` - Version with commit SHA
+          | Major | Installed version |
+          | --- | --- |
+          | 16 | ${{ needs.get-postgres-versions.outputs.pg16_version }} |
+          | 17 | ${{ needs.get-postgres-versions.outputs.pg17_version }} |
+          | 18 | ${{ needs.get-postgres-versions.outputs.pg18_version }} |
+          | 19 | ${{ needs.get-postgres-versions.outputs.pg19_version }} |
 
-          ### PostgreSQL 17 (Current: ${{ needs.get-postgres-versions.outputs.pg17_version }})
-          - \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:17\` - Latest PostgreSQL 17 major version
-          - \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.get-postgres-versions.outputs.pg17_version }}\` - Specific minor version
-          - \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.get-postgres-versions.outputs.pg17_version }}-${{ steps.versions.outputs.sha_short }}\` - Version with commit SHA
-
-          ## Usage
-
-          ### Basic Upgrade
-          \`\`\`bash
-          docker run --rm \\
-            -v /path/to/pgdata:/var/lib/postgresql/data \\
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:17
-          \`\`\`
-
-          ### Upgrade and Start PostgreSQL
-          \`\`\`bash
-          docker run -d \\
-            -v /path/to/pgdata:/var/lib/postgresql/data \\
-            -e START_POSTGRES=true \\
-            -p 5432:5432 \\
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:17
-          \`\`\`
-
-          ## Supported Upgrade Paths
-
-          - PostgreSQL 14 → 15, 16, 17
-          - PostgreSQL 15 → 16, 17
-          - PostgreSQL 16 → 17
-
-          Sequential upgrades are performed automatically (e.g., 14→15→16→17).
-
-          ## Environment Variables
-
-          - \`PG_VERSION\`: Target PostgreSQL version (16 or 17)
-          - \`START_POSTGRES\`: Start PostgreSQL after upgrade (default: false)
-          - \`AUTO_UPGRADE\`: Enable auto-upgrade (default: true)
-          - \`RESET_PASSWORD\`: Reset password on startup (default: false)
-          - \`POSTGRES_PASSWORD\`: Password for reset (required if RESET_PASSWORD=true)
+          Each image is tagged by major, minor and minor with commit SHA. The latest tag selects PostgreSQL 19.
+          Pin the desired major before starting a database. Upgrades run sequentially from PostgreSQL 16 through 19.
+          For PostgreSQL 14 or 15, upgrade to 16 or 17 using the previous release first.
+          Set UPGRADE_ONLY=true to exit after upgrading.
 
           ## Architecture Support
 
@@ -469,19 +363,11 @@ jobs:
           # Create tags for each PostgreSQL version
           SHA_SHORT=$(git rev-parse --short HEAD)
 
-          # PostgreSQL 16 tags
-          PG16_TAG="pg16-${{ needs.get-postgres-versions.outputs.pg16_version }}-${SHA_SHORT}"
-          git tag -a "$PG16_TAG" -m "PostgreSQL 16.${{ needs.get-postgres-versions.outputs.pg16_version }} release"
-
-          # PostgreSQL 17 tags
-          PG17_TAG="pg17-${{ needs.get-postgres-versions.outputs.pg17_version }}-${SHA_SHORT}"
-          git tag -a "$PG17_TAG" -m "PostgreSQL 17.${{ needs.get-postgres-versions.outputs.pg17_version }} release"
-
-          # Push tags
-          git push origin "$PG16_TAG"
-          git push origin "$PG17_TAG"
-
-          echo "Created tags: $PG16_TAG, $PG17_TAG"
+          for version in ${{ needs.get-postgres-versions.outputs.pg16_version }} ${{ needs.get-postgres-versions.outputs.pg17_version }} ${{ needs.get-postgres-versions.outputs.pg18_version }} ${{ needs.get-postgres-versions.outputs.pg19_version }}; do
+            tag="pg${version%%.*}-$version-$SHA_SHORT"
+            git tag -a "$tag" -m "PostgreSQL $version release"
+            git push origin "$tag"
+          done
 
   publish-helm-chart:
     needs: [determine-version, merge-manifests]
@@ -508,19 +394,19 @@ jobs:
           if [[ "$VERSION" == v* ]]; then
             VERSION="${VERSION#v}"
           fi
-          echo "chart_version=$VERSION" >> $GITHUB_OUTPUT
+          echo "chart_version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Update Chart.yaml with release version
         run: |
           cd postgres/chart
           sed -i "s/^version:.*/version: ${{ steps.version.outputs.chart_version }}/" Chart.yaml
-          sed -i "s/^appVersion:.*/appVersion: \"17\"/" Chart.yaml
+          sed -i "s/^appVersion:.*/appVersion: \"19\"/" Chart.yaml
 
       - name: Package Helm chart
         run: |
           cd postgres
           helm package chart/
-          echo "Packaged chart: $(ls -1 *.tgz)"
+          echo "Packaged chart: $(ls -1 ./*.tgz)"
 
       - name: Checkout flanksource/charts repository
         uses: actions/checkout@v4

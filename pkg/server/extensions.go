@@ -2,11 +2,15 @@ package server
 
 import (
 	"fmt"
+	catalog "github.com/flanksource/postgres/pkg/extensions"
+	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/flanksource/clicky"
+	"github.com/flanksource/postgres/pkg/config"
 )
 
 // ListAvailableExtensions returns a list of available PostgreSQL extensions
@@ -36,23 +40,12 @@ func (p *Postgres) ListAvailableExtensions() ([]ExtensionInfo, error) {
 
 // GetSupportedExtensions returns the list of well-known supported extensions
 func (p *Postgres) GetSupportedExtensions() []string {
-	return []string{
-		"pgvector",        // Vector similarity search
-		"pgsodium",        // Modern cryptography
-		"pgjwt",           // JSON Web Token support
-		"pgaudit",         // PostgreSQL audit logging
-		"pg_tle",          // Trusted Language Extensions
-		"pg_stat_monitor", // Query performance monitoring
-		"pg_repack",       // Table reorganization
-		"pg_plan_filter",  // Query plan filtering
-		"pg_net",          // Async networking
-		"pg_jsonschema",   // JSON schema validation
-		"pg_hashids",      // Short unique ID generation
-		"pg_cron",         // Job scheduler
-		"pg_safeupdate",   // Require WHERE clause in DELETE/UPDATE
-		"index_advisor",   // Index recommendations
-		"wal2json",        // WAL to JSON converter
+	var names []string
+	for _, ext := range catalog.GetDefaultRegistry().List() {
+		names = append(names, ext.Name)
 	}
+	sort.Strings(names)
+	return names
 }
 
 // InstallExtensions installs the specified PostgreSQL extensions
@@ -61,25 +54,7 @@ func (p *Postgres) InstallExtensions(extensions []string) error {
 		return nil
 	}
 
-	// Extension mapping for special cases
-	extensionMap := map[string]string{
-		"pgvector":        "vector",
-		"pgsodium":        "pgsodium",
-		"pgjwt":           "pgjwt",
-		"pgaudit":         "pgaudit",
-		"pg_tle":          "pg_tle",
-		"pg_stat_monitor": "pg_stat_monitor",
-		"pg_repack":       "pg_repack",
-		"pg_plan_filter":  "pg_plan_filter",
-		"pg_net":          "pg_net",
-		"pg_jsonschema":   "pg_jsonschema",
-		"pg_hashids":      "pg_hashids",
-		"pg_cron":         "pg_cron",
-		"pg_safeupdate":   "safeupdate",
-		"index_advisor":   "index_advisor",
-		"wal2json":        "wal2json",
-	}
-
+	registry := catalog.GetDefaultRegistry()
 	// Check if PostgreSQL is running by testing connectivity
 	if !p.IsRunning() {
 		return fmt.Errorf("PostgreSQL is not running")
@@ -91,10 +66,7 @@ func (p *Postgres) InstallExtensions(extensions []string) error {
 			continue
 		}
 
-		extName := extensionMap[ext]
-		if extName == "" {
-			extName = ext
-		}
+		extName := registry.SQLName(ext)
 
 		if err := p.installSingleExtension(ext, extName); err != nil {
 			return fmt.Errorf("failed to install extension %s: %w", ext, err)
@@ -139,24 +111,6 @@ func (p *Postgres) installSingleExtension(originalName, extensionName string) er
 			fmt.Printf("Warning: Failed to grant cron schema usage: %v\n", grantProcess.Err)
 		}
 
-	case "pgsodium":
-		// Install pgsodium and create initial key
-		process := clicky.Exec(psqlPath, "-h", host, "-p", strconv.Itoa(port), "-U", user, "-d", dbName, "-c",
-			"CREATE EXTENSION IF NOT EXISTS pgsodium CASCADE;").Run()
-
-		if process.Err != nil {
-			return fmt.Errorf("failed to create pgsodium extension: %w, output: %s", process.Err, process.Out())
-		}
-
-		// Create pgsodium key
-		keyProcess := clicky.Exec(psqlPath, "-h", host, "-p", strconv.Itoa(port), "-U", user, "-d", dbName, "-c",
-			"SELECT pgsodium.create_key();").Run()
-
-		if keyProcess.Err != nil {
-			// Non-fatal error for key creation
-			fmt.Printf("Warning: Failed to create pgsodium key: %v\n", keyProcess.Err)
-		}
-
 	default:
 		// Standard extension installation
 		process := clicky.Exec(psqlPath, "-h", host, "-p", strconv.Itoa(port), "-U", user, "-d", dbName, "-c",
@@ -192,4 +146,132 @@ func (p *Postgres) ListInstalledExtensions() ([]ExtensionInfo, error) {
 	}
 
 	return extensions, nil
+}
+
+// GenerateExtensionSQL generates an idempotent SQL file for installing an extension
+func (p *Postgres) GenerateExtensionSQL(extensionName string, outputDir string) error {
+	if extensionName == "" {
+		return fmt.Errorf("extension name is required")
+	}
+	if outputDir == "" {
+		outputDir = "/docker-entrypoint-initdb.d"
+	}
+
+	sqlExtName := catalog.GetDefaultRegistry().SQLName(extensionName)
+	var sqlContent string
+	switch extensionName {
+	case "pg_cron":
+		sqlContent = fmt.Sprintf(`-- Auto-generated SQL for %s extension
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = '%s') THEN
+    CREATE EXTENSION %s CASCADE;
+    GRANT USAGE ON SCHEMA cron TO postgres;
+  END IF;
+END $$;
+`, extensionName, sqlExtName, sqlExtName)
+
+	default:
+		sqlContent = fmt.Sprintf(`-- Auto-generated SQL for %s extension
+CREATE EXTENSION IF NOT EXISTS %s CASCADE;
+`, extensionName, sqlExtName)
+	}
+
+	outputPath := filepath.Join(outputDir, extensionName+".sql")
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return fmt.Errorf("failed to create output directory: %w", err)
+	}
+
+	if err := os.WriteFile(outputPath, []byte(sqlContent), 0644); err != nil {
+		return fmt.Errorf("failed to write SQL file: %w", err)
+	}
+
+	clicky.Infof("Generated SQL file: %s", outputPath)
+	return nil
+}
+
+// MergeSharedPreloadLibraries merges an extension into shared_preload_libraries in postgresql.extensions.conf
+func (p *Postgres) MergeSharedPreloadLibraries(extensionName string) error {
+	// Extensions that need to be in shared_preload_libraries
+	preloadExtensions := map[string]bool{
+		"pg_stat_statements": true,
+		"pg_tle":             true,
+		"pg_cron":            true,
+		"pgaudit":            true,
+		"pg_stat_monitor":    true,
+	}
+
+	// Check if this extension needs preloading
+	if !preloadExtensions[extensionName] {
+		return nil
+	}
+
+	if p.DataDir == "" {
+		return fmt.Errorf("data directory not set")
+	}
+
+	tuneConfPath := filepath.Join(p.DataDir, "postgresql.extensions.conf")
+
+	// Read existing config or create empty
+	var existingContent string
+	content, err := os.ReadFile(tuneConfPath)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to read postgresql.extensions.conf: %w", err)
+	}
+	existingContent = string(content)
+
+	// Parse existing shared_preload_libraries
+	var existingLibs []string
+	lines := strings.Split(existingContent, "\n")
+	var foundLine int = -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "shared_preload_libraries") && !strings.HasPrefix(trimmed, "#") {
+			foundLine = i
+			// Extract the value
+			parts := strings.SplitN(trimmed, "=", 2)
+			if len(parts) == 2 {
+				value := strings.TrimSpace(parts[1])
+				// Remove quotes
+				value = strings.Trim(value, "'\"")
+				// Split by comma
+				for _, lib := range strings.Split(value, ",") {
+					lib = strings.TrimSpace(lib)
+					if lib != "" {
+						existingLibs = append(existingLibs, lib)
+					}
+				}
+			}
+			break
+		}
+	}
+
+	// Check if extension already in list
+	for _, lib := range existingLibs {
+		if lib == extensionName {
+			clicky.Infof("Extension %s already in shared_preload_libraries", extensionName)
+			return nil
+		}
+	}
+
+	// Add the new extension
+	existingLibs = append(existingLibs, extensionName)
+
+	// Build new line
+	newLine := fmt.Sprintf("shared_preload_libraries = '%s'", strings.Join(existingLibs, ","))
+
+	// Update or add the line
+	if foundLine >= 0 {
+		lines[foundLine] = newLine
+	} else {
+		lines = append(lines, newLine)
+	}
+
+	// Write back
+	newContent := strings.Join(lines, "\n")
+	if err := os.WriteFile(tuneConfPath, []byte(newContent), 0644); err != nil {
+		return fmt.Errorf("failed to write postgresql.extensions.conf: %w", err)
+	}
+
+	return config.EnsureIncludeDirective(filepath.Join(p.DataDir, "postgresql.conf"), "postgresql.extensions.conf")
 }

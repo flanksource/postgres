@@ -29,7 +29,6 @@ tasks:
     desc: Test all PostgreSQL upgrades
     cmds:
       - task: build:build
-      - task: cli:build
       - task: test:quick
 
   test-image:
@@ -55,10 +54,10 @@ tasks:
       - task: test:dev-setup
 
   dev-test-quick:
-    desc: Quick development test (14 to 17 upgrade only)
+    desc: Quick development test (16 to 19 upgrade only)
     cmds:
       - task: build:build
-      - task: test:dev-test-quick
+      - task: test:quick
 
   cli-build:
     desc: Build and install the postgres-cli to GOBIN

@@ -99,7 +99,7 @@ var _ = Describe("PostgreSQL Helm Chart", Ordered, func() {
 			By("Installing the Helm chart using fluent API")
 
 			Expect(chart.
-				Install().Error()).NotTo(HaveOccurred())
+				Install()).To(Succeed())
 
 			By("Waiting for StatefulSet to be ready")
 			statefulSet := chart.GetStatefulSet(statefulSet)
@@ -130,11 +130,11 @@ var _ = Describe("PostgreSQL Helm Chart", Ordered, func() {
 
 		})
 
-		It("should handle PostgreSQL version upgrade from 15 to 17", func() {
+		It("should handle PostgreSQL version upgrade from 16 to 19", func() {
 			By("Deleting existing release")
 			chart.Delete()
 
-			Expect(chart.Install().Error()).NotTo(HaveOccurred())
+			Expect(chart.SetValue("version", "16").Install()).To(Succeed())
 
 			By("Waiting for pod")
 			pod := chart.GetPod()
@@ -157,9 +157,9 @@ var _ = Describe("PostgreSQL Helm Chart", Ordered, func() {
 				Result()
 			Expect(output).To(ContainSubstring("3"))
 
-			By("Upgrading to PostgreSQL 17")
+			By("Upgrading to PostgreSQL 19")
 
-			Expect(chart.SetValue("version", "17").Upgrade().Error()).NotTo(HaveOccurred())
+			Expect(chart.SetValue("version", "19").Upgrade()).To(Succeed())
 
 			By("Waiting for upgrade completion")
 			ss := chart.GetStatefulSet(statefulSet)
@@ -180,7 +180,7 @@ var _ = Describe("PostgreSQL Helm Chart", Ordered, func() {
 				Container("postgresql").
 				Exec(fmt.Sprintf("PGPASSWORD=%s psql -U postgres -d postgres -c 'SELECT version();'", password)).
 				Result()
-			GinkgoWriter.Printf("PostgreSQL version after upgrade: %s\n", output)
+			Expect(output).To(ContainSubstring("PostgreSQL 19."))
 		})
 
 		It("should auto-tune PostgreSQL settings based on resource limits", func() {
@@ -203,7 +203,7 @@ var _ = Describe("PostgreSQL Helm Chart", Ordered, func() {
 				Expect(chart.
 					SetValue("resources.limits.memory", tc.memory).
 					SetValue("resources.limits.cpu", tc.cpu).
-					Install().Error()).NotTo(HaveOccurred())
+					Install()).To(Succeed())
 
 				chart.GetPod().WaitReady().MustSucceed()
 

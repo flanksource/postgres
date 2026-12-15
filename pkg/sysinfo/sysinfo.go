@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons/text"
+	"github.com/flanksource/postgres/pkg"
 	"github.com/flanksource/postgres/pkg/types"
 	"github.com/shirou/gopsutil/v3/mem"
 )
@@ -127,8 +128,7 @@ func DetectSystemInfo() (*SystemInfo, error) {
 	// Detect PostgreSQL version from environment
 	pgVersion, err := detectPostgreSQLVersion()
 	if err != nil {
-		// Default to PostgreSQL 17 if detection fails
-		info.PostgreSQLVersion = 17.0
+		return nil, err
 	} else {
 		info.PostgreSQLVersion = pgVersion
 	}
@@ -264,28 +264,18 @@ func detectOSType() OSType {
 
 // detectPostgreSQLVersion detects PostgreSQL version from environment variables
 func detectPostgreSQLVersion() (float64, error) {
-	// Check TARGET_VERSION environment variable first
-	if targetVersion := os.Getenv("TARGET_VERSION"); targetVersion != "" {
-		if version, err := strconv.ParseFloat(targetVersion, 64); err == nil {
-			return version, nil
-		}
+	version := os.Getenv("PG_VERSION")
+	if version == "" {
+		return pkg.DefaultMajor, nil
 	}
-
-	// Check PG_VERSION environment variable
-	if pgVersion := os.Getenv("PG_VERSION"); pgVersion != "" {
-		if version, err := strconv.ParseFloat(pgVersion, 64); err == nil {
-			return version, nil
-		}
+	major, err := strconv.Atoi(version)
+	if err != nil {
+		return 0, fmt.Errorf("invalid PG_VERSION %q: %w", version, err)
 	}
-
-	// Check POSTGRES_VERSION environment variable
-	if pgVersion := os.Getenv("POSTGRES_VERSION"); pgVersion != "" {
-		if version, err := strconv.ParseFloat(pgVersion, 64); err == nil {
-			return version, nil
-		}
+	if err := pkg.ValidateUpgrade(major, major); err != nil {
+		return 0, err
 	}
-
-	return 0, fmt.Errorf("PostgreSQL version not found in environment variables")
+	return float64(major), nil
 }
 
 // detectDiskType attempts to detect the disk type
