@@ -132,8 +132,11 @@ conf:
   log_directory: "/var/log/postgresql"
   # @schema
   # type: integer
+  # minimum: 0
+  # maximum: 511
   # @schema
-  log_file_mode: 644
+  # Decimal equivalent of octal 0644.
+  log_file_mode: 420
   # @schema
   # type: string
   # @schema
