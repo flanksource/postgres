@@ -58,7 +58,7 @@ jobs:
         with:
           version: v0.0.202
           working-directory: test
-          args: test --framework go,ginkgo ./helm --timeout 20m --test-timeout 18m
+          args: test --framework go,ginkgo ./helm --extra-args=-count=1 --timeout 20m --test-timeout 18m
           artifact-name: gavel-results-helm
           comment-header: gavel-helm
           fail-on-error: "true"
