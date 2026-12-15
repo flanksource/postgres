@@ -2,221 +2,66 @@ package helm
 
 import (
 	"fmt"
+	"os"
 	"time"
-
-	flanksourceCtx "github.com/flanksource/commons-db/context"
-	"github.com/flanksource/commons-test/helm"
-	"github.com/flanksource/postgres/pkg/server"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-type postgresChart struct {
-	*helm.HelmChart
-	instance *server.Postgres
-	closer   func()
-}
+var _ = Describe("PostgreSQL Helm chart", func() {
+	const release = "postgres-test"
+	var namespace string
+	BeforeEach(func() {
+		prefix := os.Getenv("TEST_NAMESPACE")
+		if prefix == "" {
+			prefix = release
+		}
+		namespace = fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())
+		run("kubectl", "create", "namespace", namespace)
+		DeferCleanup(func() {
+			if CurrentSpecReport().Failed() {
+				printPodLogs(namespace, "app.kubernetes.io/name=postgres")
+			}
+			if os.Getenv("SKIP_CLEANUP") != "true" {
+				run("kubectl", "delete", "namespace", namespace, "--wait=false")
+			}
+		})
+	})
 
-func (chart *postgresChart) GetPostgres() *server.Postgres {
-	if chart.instance != nil {
-		return chart.instance
+	deploy := func(operation string, values ...string) {
+		args := []string{operation, release, "../../chart", "-n", namespace, "--wait", "--timeout", "5m"}
+		run("helm", append(args, values...)...)
+		run("kubectl", "-n", namespace, "rollout", "status", "statefulset/"+release, "--timeout=5m")
+	}
+	sql := func(query string) string {
+		return run("kubectl", "-n", namespace, "exec", release+"-0", "-c", "postgresql", "--",
+			"psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-c", query)
 	}
 
-	pod := chart.GetPod()
-	port, closer := pod.ForwardPort(5432)
-
-	chart.instance = server.NewRemotePostgres(
-		"localhost", *port,
-		chart.GetValue("database", "username"),
-		chart.GetPassword(),
-		chart.GetValue("database", "name"),
-	)
-	chart.closer = closer
-	return chart.instance
-
-}
-
-func (p *postgresChart) GetPod() *helm.Pod {
-	return p.HelmChart.GetPod("app.kubernetes.io/name=postgres")
-}
-
-func (p *postgresChart) SQL(query string) string {
-	password := p.GetPassword()
-
-	output := p.GetPod().
-		Container("postgresql").
-		Exec(fmt.Sprintf("PGPASSWORD=%s psql -U postgres -d postgres -c \"%s\"", password, query)).
-		Result()
-	return output
-}
-
-func (p *postgresChart) GetPassword() string {
-	secretName := p.GetValue("passwordRef", "secretName")
-	Expect(secretName).NotTo(BeEmpty())
-	secretKey := p.GetValue("passwordRef", "key")
-	Expect(secretKey).NotTo(BeEmpty())
-	password := p.Context.Lookup(namespace).WithSecretKeyRef(secretName, secretKey).MustGetString()
-	Expect(password).NotTo(BeEmpty())
-	return password
-}
-
-// Helm tests using fluent interface from commons
-var _ = Describe("PostgreSQL Helm Chart", Ordered, func() {
-	var (
-		labelSelector = "app.kubernetes.io/name=postgres"
-		statefulSet   = "postgres-test"
-		chart         *postgresChart
-	)
-
-	BeforeEach(func() {
-		clientCtx := flanksourceCtx.New().
-			WithNamespace(namespace)
-
-		_, err := clientCtx.LocalKubernetes(kubeconfig)
-		Expect(err).NotTo(HaveOccurred())
-
-		// Initialize the chart with fluent interface
-		chart = &postgresChart{HelmChart: helm.NewHelmChart(clientCtx, chartPath).
-			Release(releaseName).
-			Namespace(namespace)}
-
+	It("installs one ready replica with the default settings", func() {
+		deploy("install")
+		Expect(run("kubectl", "-n", namespace, "get", "statefulset", release, "-o", "jsonpath={.status.readyReplicas}")).To(Equal("1"))
+		Expect(run("kubectl", "-n", namespace, "get", "secret", "postgres-password", "-o", "jsonpath={.data.password}")).NotTo(BeEmpty())
+		Expect(sql("SELECT version()")).To(ContainSubstring("PostgreSQL 19."))
+		Expect(sql("SHOW max_connections")).To(Equal("200"))
+		Expect(sql("SHOW shared_buffers")).To(Equal("1GB"))
 	})
 
-	AfterEach(func() {
-		if CurrentSpecReport().Failed() {
-			By("Test failed, printing pod logs for debugging")
-			printPodLogs(namespace, labelSelector)
-		}
-		if chart != nil && chart.closer != nil {
-			chart.closer()
-			chart.closer = nil
-		}
+	It("preserves data across a PostgreSQL 16 to 19 upgrade", func() {
+		deploy("install", "--set-string", "version=16")
+		Expect(sql("SELECT version()")).To(ContainSubstring("PostgreSQL 16."))
+		sql("CREATE TABLE test_upgrade (id serial PRIMARY KEY, data text); INSERT INTO test_upgrade (data) VALUES ('test1'), ('test2'), ('test3')")
+		const rows = "SELECT data FROM test_upgrade ORDER BY id"
+		Expect(sql(rows)).To(Equal("test1\ntest2\ntest3"))
+		deploy("upgrade", "--set-string", "version=19")
+		Expect(sql("SELECT version()")).To(ContainSubstring("PostgreSQL 19."))
+		Expect(sql(rows)).To(Equal("test1\ntest2\ntest3"))
 	})
 
-	Context("Helm Chart Operations", func() {
-		It("should install with default values", func() {
-			By("Installing the Helm chart using fluent API")
-
-			Expect(chart.
-				Install()).To(Succeed())
-
-			By("Waiting for StatefulSet to be ready")
-			statefulSet := chart.GetStatefulSet(statefulSet)
-			statefulSet.WaitReady()
-
-			replicas, err := statefulSet.GetReplicas()
-			Expect(err).NotTo(HaveOccurred())
-			Expect(replicas).To(Equal(1))
-
-			By("Verifying pod is running")
-			pod := chart.GetPod()
-			pod.WaitReady().MustSucceed()
-
-			password := chart.GetPassword()
-
-			By("Testing database connectivity")
-			output := pod.
-				Container("postgresql").
-				Exec(fmt.Sprintf("PGPASSWORD=%s psql -U postgres -d postgres -c 'SELECT version();'", password)).
-				Result()
-			Expect(output).To(ContainSubstring("PostgreSQL"))
-
-			server := chart.GetPostgres()
-			conf, err := server.GetCurrentConf()
-			Expect(err).NotTo(HaveOccurred())
-			Expect(conf.ToConf()).To(HaveKeyWithValue("max_connections", "200"))
-			Expect(conf.ToConf()).To(HaveKeyWithValue("shared_buffers", "1GB"))
-
-		})
-
-		It("should handle PostgreSQL version upgrade from 16 to 19", func() {
-			By("Deleting existing release")
-			chart.Delete()
-
-			Expect(chart.SetValue("version", "16").Install()).To(Succeed())
-
-			By("Waiting for pod")
-			pod := chart.GetPod()
-			pod.WaitReady().MustSucceed()
-
-			password := chart.GetPassword()
-
-			By("Creating test data")
-			pod.Container("postgresql").
-				Exec(fmt.Sprintf(`PGPASSWORD=%s psql -U postgres -d postgres -c "
-					CREATE TABLE test_upgrade (id serial PRIMARY KEY, data text);
-					INSERT INTO test_upgrade (data) VALUES ('test1'), ('test2'), ('test3');
-				"`, password)).
-				MustSucceed()
-
-			By("Verifying data")
-			output := pod.
-				Container("postgresql").
-				Exec(fmt.Sprintf("PGPASSWORD=%s psql -U postgres -d postgres -c 'SELECT COUNT(*) FROM test_upgrade;'", password)).
-				Result()
-			Expect(output).To(ContainSubstring("3"))
-
-			By("Upgrading to PostgreSQL 19")
-
-			Expect(chart.SetValue("version", "19").Upgrade()).To(Succeed())
-
-			By("Waiting for upgrade completion")
-			ss := chart.GetStatefulSet(statefulSet)
-			ss.WaitFor(5 * time.Minute)
-
-			By("Waiting for pod after upgrade")
-			pod.WaitReady().MustSucceed()
-
-			By("Verifying data persisted")
-			output = pod.
-				Container("postgresql").
-				Exec(fmt.Sprintf("PGPASSWORD=%s psql -U postgres -d postgres -c 'SELECT COUNT(*) FROM test_upgrade;'", password)).
-				Result()
-			Expect(output).To(ContainSubstring("3"))
-
-			By("Checking PostgreSQL version")
-			output = pod.
-				Container("postgresql").
-				Exec(fmt.Sprintf("PGPASSWORD=%s psql -U postgres -d postgres -c 'SELECT version();'", password)).
-				Result()
-			Expect(output).To(ContainSubstring("PostgreSQL 19."))
-		})
-
-		It("should auto-tune PostgreSQL settings based on resource limits", func() {
-			type resourceTest struct {
-				memory                     string
-				cpu                        string
-				expectedSharedBuffersMB    string
-				expectedMaxWorkerProcesses int
-				connections                int
-			}
-
-			tests := []resourceTest{
-				{memory: "1Gi", cpu: "500m", expectedSharedBuffersMB: "256MB", expectedMaxWorkerProcesses: 8, connections: 64},
-			}
-
-			for _, tc := range tests {
-				By(fmt.Sprintf("Testing with %s memory and %s CPU", tc.memory, tc.cpu))
-
-				By("Installing with specific resource limits")
-				Expect(chart.
-					SetValue("resources.limits.memory", tc.memory).
-					SetValue("resources.limits.cpu", tc.cpu).
-					Install()).To(Succeed())
-
-				chart.GetPod().WaitReady().MustSucceed()
-
-				server := chart.GetPostgres()
-				conf, err := server.GetCurrentConf()
-				Expect(err).NotTo(HaveOccurred())
-				settings := conf.AsMap()
-				Expect(settings["shared_buffers"].String()).To(Equal(tc.expectedSharedBuffersMB))
-				Expect(settings["max_connections"].String()).To(Equal(fmt.Sprintf("%d", tc.connections)))
-
-			}
-		})
-
+	It("tunes PostgreSQL for a 1 GiB container", func() {
+		deploy("install", "--set-string", "resources.limits.memory=1Gi,resources.limits.cpu=500m")
+		Expect(sql("SHOW shared_buffers")).To(Equal("256MB"))
+		Expect(sql("SHOW max_connections")).To(Equal("64"))
 	})
-
 })

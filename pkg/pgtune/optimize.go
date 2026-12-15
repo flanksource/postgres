@@ -72,10 +72,6 @@ func OptimizeAndSave(opts OptimizeOptions) (string, error) {
 		return "", fmt.Errorf("failed to calculate optimal config: %w", err)
 	}
 
-	if params.MaxConnections == 0 {
-		params.MaxConnections = GetRecommendedMaxConnections(opts.DBType)
-	}
-
 	// Generate postgresql.tune.conf content
 	configContent := generateAutoConf(params, sysInfo)
 

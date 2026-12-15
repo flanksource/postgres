@@ -1,116 +1,46 @@
 package helm
 
 import (
-	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
-
-	commonsLogger "github.com/flanksource/commons/logger"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-var (
-	kubeconfig  string
-	namespace   string
-	chartPath   string
-	releaseName string
-	ctx         context.Context
-)
-
-var logger commonsLogger.Logger
-
-func findParentDir(dir string) string {
-	currentDir, err := os.Getwd()
-	Expect(err).NotTo(HaveOccurred())
-	for {
-		path := filepath.Join(currentDir, dir)
-		if stat, err := os.Stat(path); err == nil && stat.IsDir() {
-			return path
-		}
-		parent := filepath.Dir(currentDir)
-		if parent == currentDir {
-			Fail("cannot locate " + dir)
-		}
-		currentDir = parent
-	}
+func TestHelm(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "PostgreSQL Helm chart")
 }
 
-func TestHelm(t *testing.T) {
-	logger = commonsLogger.NewWithWriter(GinkgoWriter)
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "PostgreSQL Upgrade Helm Chart Suite")
+func run(name string, args ...string) string {
+	GinkgoHelper()
+	cmd := exec.Command(name, args...)
+	cmd.Stderr = GinkgoWriter
+	out, err := cmd.Output()
+	Expect(err).NotTo(HaveOccurred(), "%s %s\n%s", name, strings.Join(args, " "), out)
+	return strings.TrimSpace(string(out))
 }
 
 var _ = BeforeSuite(func() {
-	ctx = context.Background()
-
-	// Create kind cluster for testing
-	if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
-		By("Creating kind cluster for testing")
-		err := createKindCluster("postgres-test")
-		Expect(err).NotTo(HaveOccurred())
-
-		By("Waiting for cluster to be ready")
-		err = waitForClusterReady()
-		Expect(err).NotTo(HaveOccurred())
-
-		By("Loading required Docker images")
-		err = loadDockerImages()
-		Expect(err).NotTo(HaveOccurred())
+	if os.Getenv("USE_EXISTING_CLUSTER") == "true" {
+		return
 	}
-
-	// Get environment variables or use defaults
-	kubeconfig = os.Getenv("KUBECONFIG")
-	if kubeconfig == "" {
-		home := os.Getenv("HOME")
-		kubeconfig = filepath.Join(home, ".kube", "config")
-	}
-
-	namespace = os.Getenv("TEST_NAMESPACE")
-	if namespace == "" {
-		namespace = fmt.Sprintf("postgres-test-%d", time.Now().Unix())
-	}
-
-	chartPath = findParentDir("chart")
-
-	releaseName = "postgres-test"
-
-	logger.Infof("KUBECONFIG=%s ns=%s, chart=%s", kubeconfig, namespace, chartPath)
-
-	if stat, err := os.Stat(kubeconfig); err != nil || stat.IsDir() {
-		path, _ := filepath.Abs(kubeconfig)
-		Skip(fmt.Sprintf("KUBECONFIG %s is not valid, skipping helm tests", path))
-	}
-
-	By("Creating test namespace")
-
-	// Create namespace
-	err := createNamespace(namespace)
+	cluster := fmt.Sprintf("postgres-test-%d", time.Now().UnixNano())
+	config, err := filepath.Abs("../../.tmp/" + cluster + ".kubeconfig")
 	Expect(err).NotTo(HaveOccurred())
-
-	// Ensure we have a clean state
-	_ = helmDelete(releaseName, namespace)
-})
-
-var _ = AfterSuite(func() {
+	Expect(os.MkdirAll(filepath.Dir(config), 0755)).To(Succeed())
+	GinkgoT().Setenv("KUBECONFIG", config)
+	run("kind", "create", "cluster", "--name", cluster, "--wait", "120s")
 	if os.Getenv("SKIP_CLEANUP") != "true" {
-
-		if !CurrentSpecReport().Failed() {
-			By("Cleaning up test namespace / release after tests")
-			// Clean up Helm release and namespace
-			_ = helmDelete(releaseName, namespace)
-			_ = deleteNamespace(namespace)
-		}
-
-		// Delete kind cluster if we created it
-		if os.Getenv("USE_EXISTING_CLUSTER") != "true" {
-			By("Deleting kind cluster")
-			_ = deleteKindCluster("postgres-test")
-		}
+		DeferCleanup(func() { run("kind", "delete", "cluster", "--name", cluster) })
 	}
+	const image = "ghcr.io/flanksource/postgres:19"
+	run("docker", "tag", "flanksource/postgres:latest", image)
+	run("kind", "load", "docker-image", image, "--name", cluster)
 })

@@ -10,16 +10,28 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        include:
+          - runner: ubuntu-latest
+            shard: image-amd64
+          - runner: ubuntu-24.04-arm
+            shard: image-arm64
+    name: test (${{ matrix.shard }})
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: test/go.sum
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
@@ -29,4 +41,11 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.runner }}
           cache-to: type=gha,mode=max,scope=${{ matrix.runner }}
       - run: bash scripts/get-postgres-versions.sh flanksource/postgres:latest
-      - run: bash test/image.sh
+      - uses: flanksource/gavel@531d7187ff7686655e36a7a3f18455fdd921ee83 # v0.0.202
+        with:
+          version: v0.0.202
+          working-directory: test
+          args: test --framework go,ginkgo ./image --timeout 20m --test-timeout 18m
+          artifact-name: gavel-results-${{ matrix.shard }}
+          comment-header: gavel-${{ matrix.shard }}
+          fail-on-error: "true"

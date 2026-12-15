@@ -1,7 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 image=${IMAGE:-flanksource/postgres:latest}
+list=false
+if [[ ${1-} == --list ]]; then
+    list=true
+fi
 run_case() {
+    if [[ $list == true ]]; then
+        echo "$1 $2 $3"
+        return
+    fi
     echo "Testing PostgreSQL $1 to $2 with checksums $3"
     docker run --rm -i --network none --entrypoint bash \
         -e POSTGRES_USER=owner -e POSTGRES_DB=example -e UPGRADE_ONLY=true \

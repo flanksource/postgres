@@ -11,10 +11,11 @@ values.schema.json: .bin/helm-schema
 	jq 'walk(if  type == "object" and has("required") and (.required | type == "array" and length == 0) then del(.required) else . end)' 		values.schema.json > tmp.json && mv tmp.json values.schema.json
 	# trim spaces
 	jq 'walk(if type == "object" and .description? then	.description |= gsub("^(\\s+)|(\\s+)$$"; "")	else .	end	)' values.schema.json  > tmp.json && mv tmp.json values.schema.json
-
+	npm install --no-save --no-package-lock @apidevtools/json-schema-ref-parser @digitak/esrun
+	npx esrun deref.ts
 
 .PHONY: chart
-chart: values.schema.deref.json  README.md
+chart: values.schema.json  README.md
 
 .PHONY: README.md
 README.md: .bin/helm-docs
@@ -31,12 +32,6 @@ $(EGET): $(LOCALBIN)
 
 .bin/helm-schema: 	$(EGET)
 	$(EGET) -t 0.18.1 dadav/helm-schema --upgrade-only --to $(EGET_BIN)
-
-.phony: values.schema.deref.json
-values.schema.deref.json: values.schema.json
-	npm i @apidevtools/json-schema-ref-parser
-	npx @digitak/esrun  deref.ts
-
 
 .PHONY: lint
 lint: chart
