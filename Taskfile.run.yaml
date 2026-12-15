@@ -8,8 +8,8 @@ version: "3"
 
 # Global environment variables for PostgreSQL paths
 env:
-  PG14BIN: /usr/lib/postgresql/14/bin
-  PG15BIN: /usr/lib/postgresql/15/bin
+  PG18BIN: /usr/lib/postgresql/18/bin
+  PG19BIN: /usr/lib/postgresql/19/bin
   PG16BIN: /usr/lib/postgresql/16/bin
   PG17BIN: /usr/lib/postgresql/17/bin
   # Helper function to run commands as postgres user when root
@@ -29,10 +29,10 @@ tasks:
         silent: true
 
   detect-target-version:
-    desc: Detect target PostgreSQL version from PG_VERSION env var (default 17)
+    desc: Detect target PostgreSQL version from PG_VERSION env var (default 19)
     silent: true
     cmds:
-      - cmd: echo "${PG_VERSION:-17}"
+      - cmd: echo "${PG_VERSION:-19}"
         silent: true
 
   reset-password:
@@ -91,7 +91,7 @@ tasks:
           CURRENT_VERSION=0
         fi
 
-        TARGET_VERSION="${PG_VERSION:-17}"
+        TARGET_VERSION="${PG_VERSION:-19}"
 
         echo "🔍 PostgreSQL Auto-Upgrade Detection"
         echo "Current version: $CURRENT_VERSION"
@@ -103,7 +103,15 @@ tasks:
           exit 1
         fi
 
-        if [ "$CURRENT_VERSION" -ge "$TARGET_VERSION" ]; then
+        case "$CURRENT_VERSION:$TARGET_VERSION" in
+          1[6-9]:1[6-9]) ;;
+          *) echo "Supported PostgreSQL versions are 16-19" >&2; exit 1 ;;
+        esac
+        if [ "$CURRENT_VERSION" -gt "$TARGET_VERSION" ]; then
+          echo "Cannot downgrade PostgreSQL" >&2
+          exit 1
+        fi
+        if [ "$CURRENT_VERSION" -eq "$TARGET_VERSION" ]; then
           echo "✅ PostgreSQL $CURRENT_VERSION is already at or above target version $TARGET_VERSION"
 
           # Handle password reset for existing installation
@@ -121,13 +129,6 @@ tasks:
           fi
         fi
 
-        # Validate versions
-        if [ "$CURRENT_VERSION" -lt 14 ] || [ "$TARGET_VERSION" -gt 17 ]; then
-          echo "❌ Invalid version range. Current: $CURRENT_VERSION, Target: $TARGET_VERSION"
-          echo "Supported versions: 14-17"
-          exit 1
-        fi
-
         echo "🚀 Starting upgrade from PostgreSQL $CURRENT_VERSION to $TARGET_VERSION"
 
         # Check if auto-upgrade is disabled
@@ -142,81 +143,7 @@ tasks:
           fi
         fi
 
-        # Setup working directory for upgrade - pg_upgrade needs specific structure
-        echo "📦 Setting up upgrade environment..."
-
-        # Create backup directory inside data folder
-        mkdir -p /var/lib/postgresql/data/backups
-
-        # Move all contents EXCEPT backups directory to backup location
-        echo "Moving existing PostgreSQL $CURRENT_VERSION data to backup location..."
-        mkdir -p /var/lib/postgresql/data/backups/data-$CURRENT_VERSION
-
-        # Move all files and directories except 'backups'
-        for item in /var/lib/postgresql/data/*; do
-          basename=$(basename "$item")
-          if [ "$basename" != "backups" ] && [ -e "$item" ]; then
-            mv "$item" /var/lib/postgresql/data/backups/data-$CURRENT_VERSION/
-          fi
-        done
-
-        # Move hidden files too (except . and ..)
-        for item in /var/lib/postgresql/data/.[^.]*; do
-          if [ -e "$item" ]; then
-            mv "$item" /var/lib/postgresql/data/backups/data-$CURRENT_VERSION/
-          fi
-        done 2>/dev/null || true
-
-        # Create upgrade directory structure inside data volume
-        mkdir -p /var/lib/postgresql/data/upgrades
-
-        # Restore backup data to main location for the first upgrade
-        echo "Restoring backup data to main location for upgrade..."
-        cp -a /var/lib/postgresql/data/backups/data-$CURRENT_VERSION/* /var/lib/postgresql/data/
-        cp -a /var/lib/postgresql/data/backups/data-$CURRENT_VERSION/.[^.]* /var/lib/postgresql/data/ 2>/dev/null || true
-
-        # Perform sequential upgrades
-        current=$CURRENT_VERSION
-        target=$TARGET_VERSION
-
-        while [ $current -lt $target ]; do
-          next=$((current + 1))
-          echo "========================================="
-          echo "Upgrading from PostgreSQL $current to $next"
-          echo "========================================="
-
-          # Now data is available in /var/lib/postgresql/data for upgrade
-          FROM=$current TO=$next task run:upgrade-single
-
-          # After upgrade, move new version data back to main location
-          if [ -d "/var/lib/postgresql/data/upgrades/$next" ]; then
-            echo "Moving PostgreSQL $next data to main location..."
-            # Clear main data directory (except backups and upgrades)
-            for item in /var/lib/postgresql/data/*; do
-              basename=$(basename "$item")
-              if [ "$basename" != "backups" ] && [ "$basename" != "upgrades" ] && [ -e "$item" ]; then
-                rm -rf "$item"
-              fi
-            done
-            # Move hidden files too
-            for item in /var/lib/postgresql/data/.[^.]*; do
-              if [ -e "$item" ] && [ "$(basename "$item")" != "." ] && [ "$(basename "$item")" != ".." ]; then
-                rm -rf "$item"
-              fi
-            done 2>/dev/null || true
-            
-            # Move upgraded data
-            mv /var/lib/postgresql/data/upgrades/$next/* /var/lib/postgresql/data/
-            mv /var/lib/postgresql/data/upgrades/$next/.[^.]* /var/lib/postgresql/data/ 2>/dev/null || true
-            rm -rf /var/lib/postgresql/data/upgrades/$next
-          fi
-
-          current=$next
-        done
-
-        # Clean up upgrade directories but keep backups
-        rm -rf /var/lib/postgresql/data/upgrades
-        echo "✅ Original data preserved in /var/lib/postgresql/data/backups/data-$CURRENT_VERSION"
+        postgres-cli server upgrade --target-version "$TARGET_VERSION" --data-dir /var/lib/postgresql/data
 
         echo "🎉 All upgrades completed successfully!"
         echo "Final version: PostgreSQL $TARGET_VERSION"

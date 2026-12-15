@@ -95,18 +95,14 @@ func loadDockerImages() error {
 	fmt.Printf("Loading Docker Images into Kind\n")
 
 	// Tag flanksource/postgres:latest with the ghcr.io registry prefix to match helm chart
-	fmt.Printf("Tagging flanksource/postgres:latest as ghcr.io/flanksource/postgres:17\n")
-	tagCmd := exec.Command("docker", "tag", "flanksource/postgres:latest", "ghcr.io/flanksource/postgres:17")
+	fmt.Printf("Tagging flanksource/postgres:latest as ghcr.io/flanksource/postgres:19\n")
+	tagCmd := exec.Command("docker", "tag", "flanksource/postgres:latest", "ghcr.io/flanksource/postgres:19")
 	if err := tagCmd.Run(); err != nil {
 		fmt.Printf("Warning: Could not tag flanksource/postgres:latest\n")
 	}
 
 	images := []string{
-		"ghcr.io/flanksource/postgres:17",
-		"postgres:14-bookworm",
-		"postgres:15-bookworm",
-		"postgres:16-bookworm",
-		"postgres:17-bookworm",
+		"ghcr.io/flanksource/postgres:19",
 	}
 
 	for i, image := range images {

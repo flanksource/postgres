@@ -87,6 +87,9 @@ func (p *Postgres) Validate() error {
 	}
 
 	// Try to auto-detect directories
+	if p.BinDir != "" && p.DataDir != "" {
+		return utils.CheckPGDATAPermissions(p.DataDir)
+	}
 	detectedDirs, err := utils.DetectPostgreSQLDirs()
 	if err != nil {
 		return err
@@ -155,7 +158,9 @@ func (p *Postgres) DetectVersion() (int, error) {
 
 	versionFile := filepath.Join(p.DataDir, "PG_VERSION")
 	content, err := os.ReadFile(versionFile)
-	if err != nil {
+	if os.IsNotExist(err) {
+		content = []byte(os.Getenv("PG_VERSION"))
+	} else if err != nil {
 		return 0, fmt.Errorf("failed to read PG_VERSION file: %w", err)
 	}
 
@@ -377,7 +382,7 @@ func (p *Postgres) SQL(sqlQuery string, args ...any) ([]map[string]interface{}, 
 
 	if err := p.WithConnection(func(db *sql.DB) error {
 
-		clicky.SQL(sqlQuery)
+		clicky.SQL("%s", sqlQuery)
 		rows, err := db.Query(sqlQuery, args...)
 		if err != nil {
 			return err
@@ -673,7 +678,7 @@ func (p *Postgres) initNewCluster(binDir, dataDir string) error {
 }
 
 // initNewClusterWithConf initializes a new PostgreSQL cluster with specific configuration
-func (p *Postgres) initNewClusterWithConf(binDir, dataDir string, conf config.Conf) error {
+func (p *Postgres) initNewClusterWithConf(binDir, dataDir string, conf config.Conf, target, checksum int) error {
 	if err := clicky.Exec("mkdir", "-p", dataDir).Run().Result().Error; err != nil {
 		return fmt.Errorf("failed to create data directory: %w", err)
 	}
@@ -681,12 +686,17 @@ func (p *Postgres) initNewClusterWithConf(binDir, dataDir string, conf config.Co
 	// Build initdb command
 	args := []string{
 		"-D", dataDir,
-		"-U", "postgres",
+		"-U", p.Username,
 		"-A", "trust",
 	}
 
 	// Add initdb-specific arguments from configuration
 	args = append(args, conf.AsInitDBArgs()...)
+	if checksum == 1 {
+		args = append(args, "--data-checksums")
+	} else if target >= 18 {
+		args = append(args, "--no-data-checksums")
+	}
 
 	if p.DryRun {
 		clicky.Infof("[DRYRUN] initdb %s", strings.Join(args, " "))
@@ -757,7 +767,7 @@ func (p *Postgres) Stop() error {
 		return nil
 	}
 
-	clicky.Infof(clicky.Text("").Add(icons.Stop).Appendf("Stopping Postgres.. %s", p.DataDir).Styles("text-orange-500").ANSI())
+	clicky.Infof("%s", clicky.Text("").Add(icons.Stop).Appendf("Stopping Postgres.. %s", p.DataDir).Styles("text-orange-500").ANSI())
 
 	res := p.Pg_ctl("stop", "-m", "smart").Run().Result()
 	if res.Error != nil {

@@ -2,9 +2,11 @@ package embedded
 
 import (
 	"fmt"
+	"github.com/flanksource/postgres/pkg"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 
 	"github.com/flanksource/postgres/pkg/schemas"
 )
@@ -43,7 +45,7 @@ type EmbeddedPostgres struct {
 // Note: This currently requires PostgreSQL to be installed on the system
 func NewEmbeddedPostgres(version string) (*EmbeddedPostgres, error) {
 	if version == "" {
-		version = "17" // Default version
+		version = strconv.Itoa(pkg.DefaultMajor) // Default version
 	}
 
 	// For now, we'll look for system-installed PostgreSQL

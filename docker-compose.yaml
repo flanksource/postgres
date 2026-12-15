@@ -5,8 +5,8 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        PG_VERSION: 17
-    image: flanksource/postgres:17
+        PG_VERSION: 19
+    image: flanksource/postgres:19
     environment:
       POSTGRES_DB: mc
       POSTGRES_USER: flanksource

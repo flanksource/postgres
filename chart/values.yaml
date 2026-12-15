@@ -4,13 +4,13 @@
 
 # @schema
 # enum:
-# - "14"
-# - "15"
 # - "16"
 # - "17"
+# - "18"
+# - "19"
 # @schema
 # -- Postgres version to run, flanksource/postgres images include multiple versions allowing you to select at runtime
-version: "17"
+version: "19"
 
 # @schema
 # additionalProperties: false
@@ -55,7 +55,7 @@ image:
   # @schema
   # type: string
   # @schema
-  tag: "17"
+  tag: "19"
   # @schema
   # enum:
   # - Always
@@ -115,13 +115,13 @@ conf:
   # - "on"
   # - "off"
   # @schema
-  log_connections: off # Set to on for pgbadger
+  log_connections: "off" # Set to on for pgbadger
   # @schema
   # enum:
   # - "on"
   # - "off"
   # @schema
-  log_disconnections: off # Set to on for pgbadger
+  log_disconnections: "off" # Set to on for pgbadger
   # @schema
   # type: string
   # @schema
@@ -133,7 +133,7 @@ conf:
   # @schema
   # type: integer
   # @schema
-  log_file_mode: 0644
+  log_file_mode: 644
   # @schema
   # type: string
   # @schema
@@ -147,7 +147,7 @@ conf:
   # - "on"
   # - "off"
   # @schema
-  log_lock_waits: on
+  log_lock_waits: "on"
   # @schema
   # type: string
   # @schema
@@ -176,13 +176,13 @@ conf:
   # - "on"
   # - "off"
   # @schema
-  logging_collector: off
+  logging_collector: "off"
   # @schema
   # enum:
   # - "on"
   # - "off"
   # @schema
-  ssl: off
+  ssl: "off"
   # @schema
   # type: string
   # @schema

@@ -164,6 +164,7 @@ Examples:
 	cmd.Flags().Bool("auto-upgrade", true, "Automatically upgrade PostgreSQL if version mismatch detected")
 	cmd.Flags().Bool("auto-reset-password", false, "Reset postgres superuser password on start")
 	cmd.Flags().Bool("auto-init", true, "Automatically initialize database if data directory doesn't exist")
+	cmd.Flags().StringVar(&createDb, "create-db", os.Getenv("POSTGRES_DB"), "Create the specified database after startup")
 	cmd.Flags().Int("upgrade-to", 0, "Target PostgreSQL version for upgrade (default: auto-detect latest)")
 
 	return cmd
@@ -215,23 +216,13 @@ func runAutoStart(cmd *cobra.Command, args []string) error {
 
 	// Step 2: Auto-upgrade if requested
 	if autoUpgrade {
-		currentVersion, err := postgres.DetectVersion()
-		if err != nil {
-			return fmt.Errorf("failed to detect current PostgreSQL version: %w", err)
-		}
-
 		targetVersion := upgradeTo
 		if targetVersion == 0 {
-			// Auto-detect latest available version (default to 17)
-			targetVersion = 17
+			targetVersion = pkg.DefaultMajor
 		}
 
-		if currentVersion < targetVersion {
-			if err := postgres.Upgrade(targetVersion); err != nil {
-				return fmt.Errorf("failed to upgrade PostgreSQL: %w", err)
-			}
-		} else {
-			fmt.Printf("✅ PostgreSQL is already at version %d (target: %d)\n", currentVersion, targetVersion)
+		if err := postgres.Upgrade(targetVersion); err != nil {
+			return fmt.Errorf("failed to upgrade PostgreSQL: %w", err)
 		}
 	}
 

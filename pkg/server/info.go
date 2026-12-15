@@ -167,7 +167,7 @@ func (f *DataDirFileInfo) Pretty() api.Text {
 		icon = "📋"
 	}
 
-	relTime := clicky.Human(time.Since(f.Modified))
+	relTime := formatRelativeTime(f.Modified)
 	sizeStr := text.HumanizeBytes(uint64(f.Size))
 
 	content := fmt.Sprintf("%s %s  %s  %s  %s",
@@ -222,7 +222,7 @@ func calculateMD5(filepath string) (string, error) {
 // scanDataDirFiles scans the data directory for configuration and metadata files
 func scanDataDirFiles(dataDir string) (*DataDirTree, error) {
 	tree := &DataDirTree{
-		Label: "",
+		Label: "Data Directory",
 		Path:  dataDir,
 		Files: []DataDirFileInfo{},
 	}
@@ -355,4 +355,24 @@ func (p *Postgres) Info() (*PostgresInfo, error) {
 	}
 
 	return info, nil
+}
+
+func formatRelativeTime(t time.Time) string {
+	elapsed := time.Since(t)
+	switch {
+	case elapsed < time.Minute:
+		return "just now"
+	case elapsed < 2*time.Minute:
+		return "1 min ago"
+	case elapsed < time.Hour:
+		return fmt.Sprintf("%d mins ago", elapsed/time.Minute)
+	case elapsed < 2*time.Hour:
+		return "1 hour ago"
+	case elapsed < 24*time.Hour:
+		return fmt.Sprintf("%d hours ago", elapsed/time.Hour)
+	case elapsed < 48*time.Hour:
+		return "yesterday"
+	default:
+		return fmt.Sprintf("%d days ago", elapsed/(24*time.Hour))
+	}
 }

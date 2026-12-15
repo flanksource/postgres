@@ -1,47 +1,32 @@
 # Development deployment example
 # Lightweight configuration for development and testing
 
-# Supabase PostgreSQL configuration
-postgresql:
-  image:
-    registry: docker.io
-    repository: supabase/postgres
-    tag: "15.1.0.147"
-    pullPolicy: IfNotPresent
+version: "19"
+image:
+  registry: ghcr.io
+  repository: flanksource/postgres
+  tag: "19"
+  pullPolicy: IfNotPresent
 
-# Database configuration
-database:
-  version: "17"
-  password: "devpassword123"
-  autoUpgrade: true
-  resetPassword: false
-  
-  config:
-    max_connections: "50"
-    # Memory settings will be auto-calculated based on resource limits
-    
-    custom:
-      # Development-friendly logging
-      log_statement: "all"
-      log_min_duration_statement: "0"
-      log_connections: "on"
-      log_disconnections: "on"
-      
-      # Faster checkpoints for development
-      checkpoint_completion_target: "0.7"
-      
-      # Disable fsync for faster development (NOT for production!)
-      fsync: "off"
-      synchronous_commit: "off"
-
-# Upgrade container configuration
-upgradeContainer:
+autoUpgrade:
   enabled: true
-  image:
-    registry: ghcr.io
-    repository: flanksource/postgres-upgrade
-    tag: "to-17-latest"
-    pullPolicy: IfNotPresent
+
+conf:
+  max_connections: "50"
+  # Memory settings will be auto-calculated based on resource limits
+
+  # Development-friendly logging
+  log_statement: "all"
+  log_min_duration_statement: "0"
+  log_connections: "on"
+  log_disconnections: "on"
+
+  # Faster checkpoints for development
+  checkpoint_completion_target: "0.7"
+
+  # Disable fsync for faster development (NOT for production!)
+  fsync: "off"
+  synchronous_commit: "off"
 
 
 # Minimal resources for development
@@ -87,20 +72,7 @@ livenessProbe:
   failureThreshold: 5
   successThreshold: 1
 
-# No pod disruption budget for development
-podDisruptionBudget:
-  enabled: false
-
-# No network policies for development
-networkPolicy:
-  enabled: false
-
 # Simple node placement
 nodeSelector: {}
 affinity: {}
 tolerations: []
-
-# Additional development environment variables
-env:
-  - name: POSTGRES_INITDB_ARGS
-    value: "--auth-local=trust --auth-host=md5"

@@ -2,13 +2,17 @@ package server
 
 import (
 	"fmt"
+	"github.com/lib/pq"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api/icons"
+	"github.com/flanksource/postgres/pkg"
+	"github.com/flanksource/postgres/pkg/config"
 )
 
 func (p *Postgres) Upgrade(targetVersion int) error {
@@ -19,17 +23,13 @@ func (p *Postgres) Upgrade(targetVersion int) error {
 		return fmt.Errorf("failed to detect current PostgreSQL version: %w", err)
 	}
 
-	// Validate versions
-	if currentVersion >= targetVersion {
-		fmt.Printf("✅ PostgreSQL %d is already at or above target version %d\n", currentVersion, targetVersion)
+	if err := pkg.ValidateUpgrade(currentVersion, targetVersion); err != nil {
+		return err
+	}
+	if currentVersion == targetVersion {
 		return nil
 	}
-
-	fmt.Printf("🚀 Starting PostgreSQL upgrade process from 🔍  %d to 🎯 %d...\n", currentVersion, targetVersion)
-
-	if currentVersion < 14 || targetVersion > 17 {
-		return fmt.Errorf("invalid version range. Current: %d, Target: %d. Supported versions: 14-17", currentVersion, targetVersion)
-	}
+	p.BinDir = p.resolveBinDir(currentVersion)
 
 	// Check if data exists
 	if !p.Exists() {
@@ -97,18 +97,41 @@ func (p *Postgres) runPgUpgrade(oldBinDir, newBinDir, oldDataDir, newDataDir str
 	}
 	defer os.Chdir(originalDir)
 
-	// Run compatibility check first
-	// Use --socketdir to explicitly control where pg_upgrade creates Unix sockets
-	// This is critical when running as postgres user to avoid permission issues
-	checkArgs := []string{
+	// pg_upgrade connects as the bootstrap role over its private Unix socket.
+	// Match the OS account even when the cluster was initialized with a custom role.
+	account, err := user.Current()
+	if err != nil {
+		return err
+	}
+	if strings.ContainsAny(account.Username+p.Username, "\r\n\x00") {
+		return fmt.Errorf("invalid upgrade account")
+	}
+	private, err := os.MkdirTemp(socketDir, "upgrade-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(private)
+	ident := fmt.Sprintf("upgrade %s %s\n", pq.QuoteIdentifier(account.Username), pq.QuoteIdentifier(p.Username))
+	if err := os.WriteFile(filepath.Join(private, "pg_ident.conf"), []byte(ident), 0600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(private, "pg_hba.conf"), []byte("local all all peer map=upgrade\n"), 0600); err != nil {
+		return err
+	}
+	options := "-c hba_file=" + private + "/pg_hba.conf -c ident_file=" + private + "/pg_ident.conf"
+	upgradeArgs := []string{
+		"--old-options=" + options,
+		// pg_restore must register the pgsodium security label provider before restoring keys.
+		"--new-options=" + options + " -c session_preload_libraries=pgsodium",
+		"--username=" + p.Username,
 		"--old-bindir=" + oldBinDir,
 		"--new-bindir=" + newBinDir,
 		"--old-datadir=" + oldDataDir,
 		"--new-datadir=" + newDataDir,
-		"--socketdir=" + socketDir,
-		"--check",
+		"--socketdir=" + private,
 	}
 
+	checkArgs := append(upgradeArgs, "--check")
 	fmt.Println("Checking cluster compatibility...")
 	fmt.Println("pg_upgrade check args:", strings.Join(checkArgs, "\n"))
 	checkProcess := clicky.Exec(filepath.Join(newBinDir, "pg_upgrade"), checkArgs...).Run()
@@ -116,23 +139,9 @@ func (p *Postgres) runPgUpgrade(oldBinDir, newBinDir, oldDataDir, newDataDir str
 		return fmt.Errorf("pg_upgrade compatibility check failed: %w, output: %s", checkProcess.Err, checkProcess.Out())
 	}
 
-	// Run the actual upgrade
-	upgradeArgs := []string{
-		"--old-bindir=" + oldBinDir,
-		"--new-bindir=" + newBinDir,
-		"--old-datadir=" + oldDataDir,
-		"--new-datadir=" + newDataDir,
-		"--socketdir=" + socketDir,
-	}
-
 	fmt.Println("Performing upgrade...")
 	upgradeProcess := clicky.Exec(filepath.Join(newBinDir, "pg_upgrade"), upgradeArgs...).Run()
 
-	// if !upgradeProcess.IsOk() {
-	fmt.Println(upgradeProcess.Pretty().ANSI())
-	fmt.Println(upgradeProcess.Out())
-
-	// }
 	p.lastStdout = upgradeProcess.GetStdout()
 	p.lastStderr = upgradeProcess.GetStderr()
 
@@ -189,16 +198,28 @@ func (p *Postgres) moveUpgradedData(newDataDir string) error {
 
 // backupDataDirectory creates a backup of the current data directory
 func (p *Postgres) backupDataDirectory(backupPath string) error {
-	if err := os.MkdirAll(backupPath, 0750); err != nil {
-		return fmt.Errorf("failed to create backup directory: %w", err)
+	entries, err := os.ReadDir(p.DataDir)
+	if err != nil {
+		return err
 	}
-
-	clicky.Exec("cp", "-a", filepath.Join(p.DataDir, "main"), backupPath)
-
+	if err := os.MkdirAll(filepath.Dir(backupPath), 0700); err != nil {
+		return err
+	}
+	if err := os.Mkdir(backupPath, 0700); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == "backups" || entry.Name() == "upgrades" {
+			continue
+		}
+		src := filepath.Join(p.DataDir, entry.Name())
+		if res := clicky.Exec("cp", "-a", src, backupPath).Run(); res.Err != nil {
+			return fmt.Errorf("copy %s: %w", src, res.Err)
+		}
+	}
 	return nil
 }
 
-// upgradeSingle performs a single version upgrade (e.g., 14 -> 15)
 func (p *Postgres) upgradeSingle(fromVersion, toVersion int) error {
 	oldBinDir := p.resolveBinDir(fromVersion)
 	newBinDir := p.resolveBinDir(toVersion)
@@ -222,19 +243,15 @@ func (p *Postgres) upgradeSingle(fromVersion, toVersion int) error {
 
 	// Start old cluster temporarily to detect settings
 	fmt.Printf("🔍 Detecting old cluster configuration...\n")
-	oldServer := &Postgres{
-		DataDir: p.DataDir,
-		BinDir:  oldBinDir,
-		Config:  p.Config,
+	oldServer := &Postgres{DataDir: p.DataDir, BinDir: oldBinDir, Config: p.Config, Username: p.Username, Database: "postgres", Host: "127.0.0.1", Password: p.Password}
+	control, err := oldServer.GetControlData()
+	if err != nil {
+		return fmt.Errorf("detect checksum settings: %w", err)
 	}
 
 	if err := oldServer.Start(); err != nil {
 		return fmt.Errorf("failed to start old cluster for detection: %w", err)
 	}
-
-	info, _ := oldServer.Info()
-
-	fmt.Println(clicky.Text("📝 Detected old cluster information:", "font-bold").Append(clicky.MustFormat(info)).Append("-----------------"))
 
 	// Get current configuration
 	oldConf, err := oldServer.GetCurrentConf()
@@ -256,7 +273,7 @@ func (p *Postgres) upgradeSingle(fromVersion, toVersion int) error {
 
 	// Initialize new cluster with detected settings
 	fmt.Printf("🔧 Initializing PostgreSQL %d cluster...\n", toVersion)
-	if err := p.initNewClusterWithConf(newBinDir, newDataDir, initdbConf); err != nil {
+	if err := p.initNewClusterWithConf(newBinDir, newDataDir, initdbConf, toVersion, control.DataPageChecksumVersion); err != nil {
 		return fmt.Errorf("failed to initialize new cluster: %w", err)
 	}
 
@@ -266,6 +283,17 @@ func (p *Postgres) upgradeSingle(fromVersion, toVersion int) error {
 		return fmt.Errorf("pg_upgrade failed: %w", err)
 	}
 
+	const preloadFile = "postgresql.extensions.conf"
+	if data, err := os.ReadFile(filepath.Join(p.DataDir, preloadFile)); err == nil {
+		if err := os.WriteFile(filepath.Join(newDataDir, preloadFile), data, 0600); err != nil {
+			return err
+		}
+		if err := config.EnsureIncludeDirective(filepath.Join(newDataDir, "postgresql.conf"), preloadFile); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	// Post-upgrade validation
 	fmt.Printf("🔍 Running post-upgrade checks for PostgreSQL %d...\n", toVersion)
 	if err := p.validateCluster(newBinDir, newDataDir, toVersion); err != nil {

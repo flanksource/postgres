@@ -2,11 +2,14 @@ package main
 
 import (
 	"fmt"
+	"github.com/flanksource/postgres/pkg"
+	"github.com/flanksource/postgres/pkg/extensions"
 	"os"
 
 	"github.com/spf13/cobra"
 
 	"github.com/flanksource/clicky"
+	piginstall "pig/cli/install"
 )
 
 // createServerCommands creates the server command group
@@ -29,6 +32,7 @@ func createServerCommands() *cobra.Command {
 		createStartCommand(),
 		createStopCommand(),
 		createRestartCommand(),
+		createExtensionsCommand(),
 	)
 
 	return serverCmd
@@ -233,4 +237,71 @@ func createStatusCommand() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func createExtensionsCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "extensions", Short: "Manage PostgreSQL extensions"}
+	cmd.AddCommand(createExtensionsInstallCommand())
+	return cmd
+}
+
+// createExtensionsInstallCommand creates the extensions install command
+func createExtensionsInstallCommand() *cobra.Command {
+	extensionsCmd := &cobra.Command{
+		Use:   "install <extension-name> [extension-name...]",
+		Short: "Install PostgreSQL extensions",
+		Long:  "Install PostgreSQL extensions by installing OS packages via pig, generating SQL files, and merging configuration",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			yes, _ := cmd.Flags().GetBool("yes")
+
+			// Detect PostgreSQL version
+			version, err := postgres.DetectVersion()
+			if err != nil {
+				return fmt.Errorf("failed to detect PostgreSQL version: %w", err)
+			}
+
+			clicky.Infof("Installing extensions for PostgreSQL %d: %v", version, args)
+
+			if err := pkg.ValidateUpgrade(version, version); err != nil {
+				return err
+			}
+			registry := extensions.GetDefaultRegistry()
+			var missing []string
+			for _, name := range args {
+				available, err := registry.Available(name, version)
+				if err != nil {
+					return err
+				}
+				if !available {
+					missing = append(missing, name)
+				}
+			}
+			if len(missing) > 0 {
+				if err := piginstall.InstallPackages(version, missing, yes, false); err != nil {
+					return fmt.Errorf("failed to install extension packages: %w", err)
+				}
+			}
+			// Generate SQL file and merge config for each extension
+			for _, ext := range args {
+				// Generate SQL file
+				if err := postgres.GenerateExtensionSQL(ext, "/docker-entrypoint-initdb.d"); err != nil {
+					return fmt.Errorf("generate SQL for %s: %w", ext, err)
+				}
+
+				// Merge shared_preload_libraries if needed
+				if err := postgres.MergeSharedPreloadLibraries(ext); err != nil {
+					return fmt.Errorf("merge config for %s: %w", ext, err)
+				}
+			}
+
+			clicky.Infof("✅ Extensions configured successfully")
+			clicky.Infof("SQL files generated in /docker-entrypoint-initdb.d/")
+			clicky.Infof("Run `postgres-cli server restart` to apply shared_preload_libraries changes")
+			return nil
+		},
+	}
+
+	extensionsCmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompts for package installation")
+	return extensionsCmd
 }

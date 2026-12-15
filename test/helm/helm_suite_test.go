@@ -25,21 +25,19 @@ var (
 var logger commonsLogger.Logger
 
 func findParentDir(dir string) string {
-	currentDir, _ := os.Getwd()
-
+	currentDir, err := os.Getwd()
+	Expect(err).NotTo(HaveOccurred())
 	for {
-
-		if _, ok := os.Stat(filepath.Join(currentDir, dir)); ok == nil {
-			return filepath.Join(currentDir, dir)
+		path := filepath.Join(currentDir, dir)
+		if stat, err := os.Stat(path); err == nil && stat.IsDir() {
+			return path
 		}
-		if _, ok := os.Stat(filepath.Join(currentDir, ".git")); ok == nil {
-			// Reached the git root, stop searching
-			return currentDir
+		parent := filepath.Dir(currentDir)
+		if parent == currentDir {
+			Fail("cannot locate " + dir)
 		}
-		currentDir = filepath.Dir(currentDir)
+		currentDir = parent
 	}
-	return ""
-
 }
 
 func TestHelm(t *testing.T) {

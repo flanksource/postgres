@@ -42,7 +42,6 @@ jobs:
           echo "Starting PostgreSQL container with:"
           echo "  POSTGRES_DB=${{ env.TEST_DB }}"
           echo "  POSTGRES_USER=${{ env.TEST_USER }}"
-          echo "  POSTGRES_PASSWORD=${{ env.TEST_PASSWORD }}"
 
           CONTAINER_ID=$(docker run -d \
             -e POSTGRES_DB=${{ env.TEST_DB }} \
@@ -50,7 +49,7 @@ jobs:
             -e POSTGRES_PASSWORD=${{ env.TEST_PASSWORD }} \
             postgres-test:local)
 
-          echo "CONTAINER_ID=$CONTAINER_ID" >> $GITHUB_ENV
+          echo "CONTAINER_ID=$CONTAINER_ID" >> "$GITHUB_ENV"
           echo "Container started: $CONTAINER_ID"
 
       - name: Wait for PostgreSQL to be ready
@@ -155,44 +154,3 @@ jobs:
         run: |
           docker stop ${{ env.CONTAINER_ID }} || true
           docker rm ${{ env.CONTAINER_ID }} || true
-
-  test-builds:
-    # Disabled: This workflow tries to run Go tests that don't exist.
-    # Use build-and-test.yml instead which provides comprehensive Docker-based testing.
-    if: false
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        target_version: ["16", "17"]
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Task
-        run: |
-          sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -d -b /usr/local/bin
-
-      - name: Build image for target version ${{ matrix.target_version }}
-        run: |
-          task build:build-${{ matrix.target_version }}
-
-      - name: Test upgrade to ${{ matrix.target_version }}
-        env:
-          GITHUB_ACTIONS: "true"
-        run: |
-          # Clean any existing volumes
-          make clean || true
-
-          # Run tests based on target version
-          case "${{ matrix.target_version }}" in
-            16)
-              # Test 14 -> 16 and 15 -> 16
-              task test:upgrade-14-to-16
-              task test:upgrade-15-to-16
-              ;;
-            17)
-              # Test all paths to 17
-              task test:upgrade-14-to-17
-
-              ;;
-          esac

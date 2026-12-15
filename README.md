@@ -1,13 +1,13 @@
 # PostgreSQL with Extensions and Auto-Upgrades
 
-PostgreSQL distribution with automatic version upgrades, password recovery, performance auto-tuning, and 16 pre-compiled extensions. Optimized for Kubernetes deployments.
+PostgreSQL distribution with automatic version upgrades, password recovery, performance auto-tuning, and bundled extensions including Kyber. Optimized for Kubernetes deployments.
 
 ## Key Features
 
-- **Automatic PostgreSQL upgrades** - Handles upgrade paths from 14→15→16→17 using pg_upgrade with hard links
+- **Automatic PostgreSQL upgrades** - Handles upgrade paths from 16→17→18→19 using pg_upgrade
 - **Password recovery** - Reset passwords without data loss using single-user mode in init containers
 - **PgTune auto-configuration** - Calculates optimal settings based on container memory/CPU limits
-- **16 pre-compiled extensions** - pgvector, pgsodium, pgjwt, pgaudit, pg_cron, and more included
+- **Bundled extensions** - pgvector, pgsodium, pgjwt, pgaudit, pg_cron, and more included
 - **Connection pooling** - PgBouncer integrated with transaction pooling mode
 - **REST API** - PostgREST generates RESTful APIs from database schema
 - **Backup integration** - WAL-G configured for S3/GCS/Azure backups
@@ -37,7 +37,7 @@ docker run --rm -v your-volume:/data alpine ls -la /data
 docker run --rm --user root -v your-volume:/data alpine chown -R 999:999 /data
 
 # Then start normally (will run as postgres user)
-docker run -v your-volume:/var/lib/postgresql/data flanksource/postgres:17
+docker run -v your-volume:/var/lib/postgresql/data flanksource/postgres:19
 ```
 
 **Recommended**: Use named volumes (Docker handles permissions automatically):
@@ -46,7 +46,7 @@ docker run -v your-volume:/var/lib/postgresql/data flanksource/postgres:17
 docker run -d \
   -v pgdata:/var/lib/postgresql/data \
   -e PGPASSWORD=mypassword \
-  ghcr.io/flanksource/postgres:17
+  ghcr.io/flanksource/postgres:19
 ```
 
 #### For Kubernetes Users
@@ -63,7 +63,7 @@ spec:
     fsGroup: 999  # Ensures PVC is owned by postgres
   containers:
   - name: postgres
-    image: ghcr.io/flanksource/postgres:17
+    image: ghcr.io/flanksource/postgres:19
     volumeMounts:
     - name: pgdata
       mountPath: /var/lib/postgresql/data
@@ -77,12 +77,12 @@ If you need to fix permissions on existing volumes, temporarily run as root:
 # Run once as root to fix permissions
 docker run --user root \
   -v your-volume:/var/lib/postgresql/data \
-  ghcr.io/flanksource/postgres:17
+  ghcr.io/flanksource/postgres:19
 
 # Container will detect wrong ownership, fix it, and exit
 # Then restart without --user flag (runs as postgres by default)
 docker run -v your-volume:/var/lib/postgresql/data \
-  ghcr.io/flanksource/postgres:17
+  ghcr.io/flanksource/postgres:19
 ```
 
 #### Validation
@@ -93,7 +93,7 @@ Use `--dry-run` to validate permissions before starting:
 docker run --rm \
   -v your-volume:/var/lib/postgresql/data \
   --entrypoint postgres-cli \
-  ghcr.io/flanksource/postgres:17 \
+  ghcr.io/flanksource/postgres:19 \
   auto-start --dry-run --data-dir /var/lib/postgresql/data
 ```
 
@@ -123,104 +123,67 @@ helm install my-postgres flanksource/postgres \
 docker run -d \
   -e PGPASSWORD=mypassword \
   -p 5432:5432 \
-  ghcr.io/flanksource/postgres:17
+  ghcr.io/flanksource/postgres:19
 ```
 
 ### CLI
 
 ```bash
 # Install
-go install github.com/flanksource/postgres/cmd@17
+go install github.com/flanksource/postgres/cmd@latest
 
 # Generate configuration
 postgres-cli generate conf --memory=4GB --connections=200
 ```
 
-## How postgres-cli Orchestrates Upgrades
+## Images and upgrades
 
-The postgres-cli tool provides intelligent PostgreSQL version upgrades with zero data loss through a multi-phase orchestration process:
+Every AMD64 and ARM64 image contains PostgreSQL 16 through 19. The tag selects the default major. Set `PG_VERSION` explicitly to pin another supported major. Mount the cluster at `/var/lib/postgresql/data` for all versions.
 
-### Upgrade Detection and Planning
+| Image tag | Supported source majors |
+| --- | --- |
+| `16` | 16 |
+| `17` | 16, 17 |
+| `18` | 16, 17, 18 |
+| `19`, `latest` | 16, 17, 18, 19 |
 
-1. **Version Detection**: Reads `/var/lib/postgresql/data/PG_VERSION` to identify current version
-2. **Upgrade Path Planning**: Determines sequential upgrade steps (e.g., 14→15→16→17)
-3. **Validation**: Ensures data directory exists and PostgreSQL is stopped
+**Before upgrading**, take an independent backup and verify available disk space for a backup and a working copy. Use a previous release to upgrade PostgreSQL 14 or 15 to 16 or 17 before switching to this image. Older clusters and downgrades are rejected.
 
-### Multi-Phase Upgrade Process
+The entrypoint reads the cluster's `PG_VERSION`, backs up the original files in `backups/data-<major>` under the data directory, and runs `pg_upgrade --check` and `pg_upgrade` for each intermediate major. It preserves the source checksum setting across the PostgreSQL 18 default change. A failed upgrade requires inspection before retrying. Existing backups are never overwritten.
 
+Set `UPGRADE_ONLY=true` to exit before the final server starts. Use `bash test/image.sh` after `make build` to exercise all six upgrade paths and all four fresh installations in disposable containers.
+
+## Bundled extensions
+
+| Availability on 16–19 | SQL extension names |
+| --- | --- |
+| Created in the initial database | `pg_stat_statements`, `pgsodium` |
+| Available on demand | `kyber`, `vector` (pgvector), `pg_repack`, `hypopg`, `pg_partman`, `pg_jsonschema`, `pg_hashids`, `pgjwt` |
+| Preload before creating | `pg_cron`, `pgaudit`, `pg_tle` |
+
+For server-managed pgsodium keys, configure a durable key provider and `pgsodium.getkey_script` before preloading pgsodium. The image does not generate a server key.
+
+### Live queries with Kyber
+
+[Kyber 0.1.1](https://github.com/reylosql/kyber/releases/tag/v0.1.1) is a preview. PostgreSQL 16–18 require logical WAL at startup. PostgreSQL 19 can activate logical WAL on the first subscription. The image leaves the server default unchanged.
+
+```bash
+docker run -d --name live-db -e POSTGRES_PASSWORD ghcr.io/flanksource/postgres:19 -c wal_level=logical
+docker exec -it live-db psql -U postgres
 ```
-Current Data (v14) → Backup → Sequential Upgrades → Final Version (v17)
-                        ↓
-                  /backups/data-14 (preserved)
+
+Run these statements in psql as a superuser in the database you want to watch. Each command commits separately.
+
+```sql
+CREATE EXTENSION kyber;
+CREATE TABLE scores (id integer PRIMARY KEY, points integer);
+INSERT INTO scores VALUES (1, 100);
+SELECT id, epoch FROM kyber.subscribe(42, 'SELECT id, points FROM scores ORDER BY id') \gset
+SELECT seq FROM kyber.next(42, 0, 10000, :epoch) \gset
+UPDATE scores SET points = 250 WHERE id = 1;
+SELECT body FROM kyber.next(42, :seq, 10000, :epoch);
+SELECT kyber.unsubscribe(:id);
 ```
-
-The `Postgres.Upgrade()` method in `pkg/server/postgres.go` orchestrates:
-
-1. **Pre-upgrade Backup** (`backupDataDirectory`):
-   - Creates timestamped backup in `/var/lib/postgresql/data/backups/data-{version}`
-   - Preserves original data for rollback capability
-   - Excludes recursive backup/upgrade directories
-
-2. **Sequential Version Upgrades** (`upgradeSingle`):
-   - For each version hop (14→15, 15→16, 16→17):
-     - Validates current cluster with `pg_controldata`
-     - Initializes new cluster in `/var/lib/postgresql/data/upgrades/{version}`
-     - Runs `pg_upgrade --check` for compatibility verification
-     - Executes `pg_upgrade` with hard links (no data duplication)
-     - Validates upgraded cluster state
-     - Moves upgraded data to main location
-
-3. **Data Migration** (`moveUpgradedData`):
-   - Safely removes old version files from main directory
-   - Moves upgraded data from staging to production location
-   - Preserves backup and upgrade directories
-
-### Failure Protection
-
-- **Backup Preservation**: Original data always preserved in `/backups/data-{version}`
-- **Validation Checks**: Pre and post-upgrade cluster validation using `pg_controldata`
-- **Atomic Operations**: Each version upgrade is atomic with rollback capability
-- **Detailed Logging**: Captures stdout/stderr for debugging failed upgrades
-
-### Docker Container Integration
-
-The Docker container orchestrates upgrades through a layered approach:
-
-1. **Entry Point** (`docker-entrypoint.sh`):
-   ```bash
-   # Auto-detection mode when no arguments provided
-   if [ $# -eq 0 ]; then
-       # Delegates to Task runner for orchestration
-       exec gosu postgres task auto-upgrade
-   fi
-   ```
-
-2. **Task Runner** (`Taskfile.run.yaml:auto-upgrade`):
-   ```bash
-   # Detects current version from PG_VERSION
-   CURRENT_VERSION=$(cat /var/lib/postgresql/data/PG_VERSION)
-   TARGET_VERSION="${PG_VERSION:-17}"
-
-   # Calls postgres-cli for actual upgrade
-   exec postgres-cli upgrade --target-version $TARGET_VERSION
-   ```
-
-3. **CLI Command** (`cmd/server.go:createUpgradeCommand`):
-   - Parses target version from flags
-   - Creates `Postgres` instance with data directory
-   - Calls `Postgres.Upgrade(targetVersion)` for orchestration
-
-4. **Permission Handling**:
-   - Container starts as root for flexibility
-   - Uses `gosu postgres` to switch to postgres user
-   - Ensures proper file ownership throughout upgrade
-
-## Available Images
-
-| Image | Description |
-|-------|-------------|
-| `ghcr.io/flanksource/postgres:17` | PostgreSQL 17 with the ability to upgrade from 14 |
-| `ghcr.io/flanksource/postgres:16` | PostgreSQL 16 with the ability to upgrade from 14 |
 
 ## Automatic Performance Tuning
 
@@ -279,7 +242,7 @@ docker run --rm \
   -v postgres_data:/var/lib/postgresql/data \
   -e RESET_PASSWORD=true \
   -e PGPASSWORD=new-password \
-  ghcr.io/flanksource/postgres:17-17
+  ghcr.io/flanksource/postgres:19
 ```
 
 ### Implementation
@@ -294,11 +257,11 @@ docker run --rm \
 ### values.yaml
 
 ```yaml
-database:
-  version: "17"
-  password: "change-me"
-  autoUpgrade: true
-  resetPassword: false
+version: "19"
+image:
+  tag: "19"
+autoUpgrade:
+  enabled: true
 
 resources:
   limits:
@@ -312,23 +275,6 @@ persistence:
   size: 100Gi
   storageClass: fast-ssd
 
-extensions:
-  enabled: "pgvector,pgsodium,pgaudit,pg_cron"
-
-pgbouncer:
-  enabled: true
-  poolMode: transaction
-  maxClientConn: 1000
-
-postgrest:
-  enabled: true
-  schemas: public
-
-walg:
-  enabled: true
-  s3:
-    bucket: postgres-backups
-    region: us-east-1
 ```
 
 ### Deploy
@@ -341,67 +287,12 @@ helm install my-postgres flanksource/postgres -f values.yaml
 
 ```bash
 helm upgrade my-postgres flanksource/postgres \
-  --set database.version=17 \
+  --set-string version=19 --set-string image.tag=19 \
   --reuse-values
 
 kubectl rollout restart statefulset/my-postgres
 ```
 
-
-## Automatic Upgrades
-
-The postgres-cli orchestrates safe, sequential PostgreSQL upgrades with full data preservation:
-
-
-
-### Upgrade Orchestration Details
-
-1. **Pre-Upgrade Validation** (`validateCluster`):
-   - Verifies PG_VERSION file matches expected version
-   - Runs `pg_controldata` to check cluster state
-   - Ensures data directory permissions are correct
-
-2. **New Cluster Initialization** (`initNewCluster`):
-   - Creates upgrade workspace: `/data/upgrades/{version}`
-   - Runs `initdb` for target PostgreSQL version
-   - Configures new cluster with same settings
-
-3. **pg_upgrade Execution** (`runPgUpgrade`):
-   ```bash
-   # Compatibility check first
-   pg_upgrade --check \
-     --old-bindir=/usr/lib/postgresql/14/bin \
-     --new-bindir=/usr/lib/postgresql/15/bin \
-     --old-datadir=/var/lib/postgresql/data \
-     --new-datadir=/data/upgrades/15
-
-   # Actual upgrade with hard links (no data duplication)
-   pg_upgrade \
-     --old-bindir=/usr/lib/postgresql/14/bin \
-     --new-bindir=/usr/lib/postgresql/15/bin \
-     --old-datadir=/var/lib/postgresql/data \
-     --new-datadir=/data/upgrades/15
-   ```
-
-4. **Data Migration** (`moveUpgradedData`):
-   - Removes old version files from main directory
-   - Moves upgraded data from `/data/upgrades/{version}` to main location
-   - Preserves backup directories for rollback capability
-
-### Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `AUTO_UPGRADE` | `true` | Enable automatic version detection and upgrade |
-| `PG_VERSION` | `17` | Target PostgreSQL version for upgrades |
-| `START_POSTGRES` | `false` | Start PostgreSQL after successful upgrade |
-
-### Failure Recovery
-
-If an upgrade fails:
-1. Original data remains in `/data/backups/data-{version}`
-2. Each upgrade step logs detailed output for debugging
-3. Manual recovery: `cp -r /data/backups/data-{version}/* /var/lib/postgresql/data/`
 
 ## Configuration
 
@@ -411,7 +302,7 @@ If an upgrade fails:
 
 | Variable | Description | Default | Example |
 |----------|-------------|---------|---------|
-| `PG_VERSION` | Target PostgreSQL version (14-17) | `17` | `16` |
+| `PG_VERSION` | Target PostgreSQL version (16-19) | `19` | `16` |
 | `PGDATA` | PostgreSQL data directory | `/var/lib/postgresql/data` | Custom path |
 | `POSTGRES_DB` | Default database name | `postgres` | `myapp` |
 | `POSTGRES_USER` | Database superuser username | `postgres` | `admin` |
@@ -446,10 +337,10 @@ The `postgres-cli` tool provides comprehensive PostgreSQL management. It's inclu
 
 ```bash
 # Install CLI tool
-go install github.com/flanksource/postgres/cmd@17
+go install github.com/flanksource/postgres/cmd@latest
 
 # Or use Docker image
-docker run --rm ghcr.io/flanksource/postgres:17 postgres-cli --help
+docker run --rm --entrypoint postgres-cli ghcr.io/flanksource/postgres:19 --help
 ```
 
 ### Global Flags
@@ -464,7 +355,7 @@ Available for all commands:
 | `--host` | | PostgreSQL host | `localhost` or `$PG_HOST` | `--host db.example.com` |
 | `--port` | `-p` | PostgreSQL port | `5432` or `$PG_PORT` | `-p 5433` |
 | `--data-dir` | | Data directory path | `$PGDATA` or auto-detected | `--data-dir /pgdata` |
-| `--bin-dir` | | PostgreSQL binary directory | Auto-detected | `--bin-dir /usr/lib/postgresql/17/bin` |
+| `--bin-dir` | | PostgreSQL binary directory | Auto-detected | `--bin-dir /usr/lib/postgresql/19/bin` |
 | `--config` | `-c` | Configuration file path | - | `-c /etc/postgresql.conf` |
 | `--locale` | | Database locale | `C` | `--locale en_US.UTF-8` |
 | `--encoding` | | Database encoding | `UTF8` | `--encoding UTF8` |
@@ -488,7 +379,7 @@ postgres-cli auto-start [flags]
 | `--auto-upgrade` | Upgrade PostgreSQL if version mismatch | `true` |
 | `--auto-reset-password` | Reset password on startup | `true` |
 | `--pg-tune` | Run pg_tune optimization | `true` |
-| `--upgrade-to <N>` | Target PostgreSQL version | `0` (auto-detect 17) |
+| `--upgrade-to <N>` | Target PostgreSQL version | `0` (default 19) |
 | `--max-connections` | Max connections for pg_tune | `0` (auto-calculate) |
 | `--memory` | Override memory in MB | `0` (auto-detect) |
 | `--cpus` | Override CPU count | `0` (auto-detect) |
@@ -504,8 +395,8 @@ postgres-cli auto-start
 # Initialize new database and start
 postgres-cli auto-start --auto-init
 
-# Upgrade to version 17 without starting
-postgres-cli auto-start --upgrade-to=17 --dry-run
+# Upgrade to version 19 without starting
+postgres-cli auto-start --upgrade-to=19 --dry-run
 
 # Start with custom tuning
 postgres-cli auto-start --pg-tune --max-connections=200 --memory=8192
@@ -546,8 +437,8 @@ postgres-cli server initdb --data-dir=/pgdata
 # Reset password
 postgres-cli server reset-password --password=newpass
 
-# Upgrade to version 17
-postgres-cli server upgrade --target-version=17
+# Upgrade to version 19
+postgres-cli server upgrade --target-version=19
 
 # Execute SQL query
 postgres-cli server sql --query="SELECT version();"
@@ -572,16 +463,16 @@ The docker-entrypoint.sh automatically calls `postgres-cli auto-start`:
 
 ```bash
 # Default behavior (all features enabled)
-docker run ghcr.io/flanksource/postgres:17
+docker run ghcr.io/flanksource/postgres:19
 
 # Custom postgres-cli arguments
 docker run -e POSTGRES_CLI_ARGS="--pg-tune --dry-run" \
-  ghcr.io/flanksource/postgres:17
+  ghcr.io/flanksource/postgres:19
 
 # Upgrade only (no start)
 docker run -e UPGRADE_ONLY=true \
   -v pgdata:/var/lib/postgresql/data \
-  ghcr.io/flanksource/postgres:17
+  ghcr.io/flanksource/postgres:19
 ```
 
 #### Standalone CLI Usage
@@ -592,7 +483,7 @@ postgres-cli server status --data-dir=/var/lib/postgresql/data
 
 # Upgrade local PostgreSQL installation
 postgres-cli server upgrade \
-  --target-version=17 \
+  --target-version=19 \
   --data-dir=/var/lib/postgresql/data
 
 # Generate optimized configuration
