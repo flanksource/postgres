@@ -28,7 +28,7 @@ jobs:
       - uses: flanksource/gavel@531d7187ff7686655e36a7a3f18455fdd921ee83 # v0.0.202
         with:
           version: v0.0.202
-          args: test --framework go,ginkgo ./pkg ./cmd --timeout 20m --test-timeout 18m
+          args: test --framework go,ginkgo ./pkg ./cmd --extra-args=-count=1 --timeout 20m --test-timeout 18m
           artifact-name: gavel-results-go
           comment-header: gavel-go
           fail-on-error: "true"
