@@ -217,7 +217,8 @@ spec:
     - metadata:
         name: data
         labels:
-          {{- include "postgres.labels" . | nindent 10 }}
+          {{- /* Kubernetes rejects any change here, so no chart or app version. */}}
+          {{- include "postgres.selectorLabels" . | nindent 10 }}
         {{- with .Values.persistence.annotations }}
         annotations:
           {{- toYaml . | nindent 10 }}

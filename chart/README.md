@@ -152,6 +152,15 @@ To upgrade the chart:
 helm upgrade postgres flanksource/postgres --set version="19"
 ```
 
+### `updates to statefulset spec ... are forbidden`
+
+Earlier charts put the chart version in the labels of the volume claim template, which Kubernetes does not allow to change, so upgrading an existing release fails with this error. The labels are now the same in every version. Releases installed with an earlier chart have to replace the StatefulSet object once. `--cascade=orphan` keeps the pod and its volume, but the upgrade may restart the pod, so take a backup first:
+
+```bash
+kubectl delete statefulset <name> --cascade=orphan
+helm upgrade postgres flanksource/postgres
+```
+
 ## Values
 
 | Key | Type | Default | Description |
